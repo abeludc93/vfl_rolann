@@ -482,8 +482,10 @@ class SplitNN(BaseEstimator):
                     "rmse_test": root_mean_squared_error(ytest, pred_test),
                     "r2_test": r2_score(ytest, pred_test),
                 })
-
-        metrics_history = pd.DataFrame(results)
+        batch = self.batch_history_.set_index('iter').sort_index()
+        metrics_history = (pd.DataFrame(results)
+                           .assign(total_time=lambda x: x.iter.map(batch.elapsed_time),
+                                   comm_cost=lambda x:  x.iter.map(batch.comm_cost.cumsum())))
         return metrics_history.assign(name=name) if name else metrics_history
 
 class SplitNNClassifier(ClassifierMixin, SplitNN):

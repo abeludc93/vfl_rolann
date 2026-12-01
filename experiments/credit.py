@@ -134,181 +134,170 @@ print(f"Accuracy test: {100 * acc_test:.2f} %")     # 77.87 %
 print(f"AUC train: {100 * auc_train:.2f} %")        # 50    %
 print(f"AUC test: {100 * auc_test:.2f} %")          # 50    %
 
-# %% [ROLANN HIPERPARAMS]
-from sklearn.model_selection import ParameterGrid
-f_act = ['tanhip','logs']
-lam = [1e-3, 1e-2, 1e-1, 1]
-rolann_params = {'f_act': f_act, 'lam': lam}
-rolann_grid = list(ParameterGrid(rolann_params))
-
-# %% [CONDICIONAMIENTO]
-from helpers import check_condition
-for params in rolann_grid:
-    k_A = check_condition(X_train, **params)
-    k_A_bal = check_condition(X_train_bal, **params)
-    print(f"Cond: {k_A:10.2f} Cond_bal: {k_A_bal:10.2f} | {params}")
-# ↑ reg = ↓ cond , bal = ↓ cond
-
-#%% [TESTING ROLANN]
-from helpers import fit_rolann_models, score2label, predict_models
-from sklearn.metrics import accuracy_score, roc_auc_score
-
-# (He probado a usar X_train_bal pero los resultados son peores)
-
-# Fit
-print(f"ROLANN test params: {rolann_grid[-1]}")
-models = fit_rolann_models(X_train, y_train, mode='binary', **rolann_grid[-1])
-
-# Metrics
-score_train = predict_models(X_train, models)
-score_test  = predict_models(X_test, models)
-pred_train  = score2label(score_train, labels)
-pred_test   = score2label(score_test, labels)
-
-acc_train   = accuracy_score(y_train, pred_train)
-acc_test    = accuracy_score(y_test, pred_test)
-auc_train   = roc_auc_score(y_train, score_train)
-auc_test    = roc_auc_score(y_test, score_test)
-
-print(f"Accuracy train: {100 * acc_train:.2f} %")   #  79.92 %
-print(f"Accuracy test: {100 * acc_test:.2f} %")     #  80.09 %
-print(f"AUC train: {100 * auc_train:.2f} %")        #  72.05 %
-print(f"AUC test: {100 * auc_test:.2f} %")          #  71.26 %
-w_rolann = models[0].w_
-
-#%% [TESTING BCDROLANN]
-from helpers import fit_bcd_models
-
-bcd_params = {
-                'p':        2,
-                'max_iter': 100,
-                'tol':      0,
-                'mode_bcd': 'sequential',
-                'lr':       1,
-}
-test_data = {
-                'w_rolann': [mdl.w_ for mdl in models], # envolvemos en una lista cada output
-                'test_data': (X_test.T, y_test)
-             }
-
-# Fit
-print(f"BCDROLANN test params: {rolann_grid[-1]|bcd_params}")
-coords, clients = fit_bcd_models(X_train, y_train, **(rolann_grid[-1]|bcd_params|test_data), mode='binary')
-
-# Acc
-score_bcd_train = predict_models(X_train.T, coords)
-score_bcd_test  = predict_models(X_test.T, coords)
-pred_bcd_train  = score2label(score_bcd_train, labels)
-pred_bcd_test   = score2label(score_bcd_test, labels)
-
-acc_bcd_train   = accuracy_score(y_train, pred_bcd_train)
-acc_bcd_test    = accuracy_score(y_test, pred_bcd_test)
-auc_bcd_train   = roc_auc_score(y_train, score_bcd_train)
-auc_bcd_test    = roc_auc_score(y_test, score_bcd_test)
-
-print(f"Accuracy train: {100 * acc_bcd_train:.2f} %")   # 79.92 %
-print(f"Accuracy test: {100 * acc_bcd_test:.2f} %")     # 89.09 %
-print(f"AUC train: {100 * auc_bcd_train:.2f} %")        # 72.05 %
-print(f"AUC test: {100 * auc_bcd_test:.2f} %")          # 71.26 %
-df_bcd = coords[0].get_results()
-
-#%% [TESTING LR]
-from helpers import fit_lr_models, score2label, predict_models
-from sklearn.metrics import accuracy_score, roc_auc_score
-
-lr_params = {
-    'lam': 1,
-    'tol': 0,
-    'max_iter': 100
-}
-
-# Fit
-print(f"LR test params: {lr_params}")
-models_lr = fit_lr_models(X_train, y_train.ravel(), mode='auto', **lr_params)
-
-# Acc
-predict_models_lr = lambda X, mdls: np.hstack([mdl.predict_proba(X)[:, 1] for mdl in mdls])
-score_lr_train = predict_models_lr(X_train, models_lr)
-score_lr_test  = predict_models_lr(X_test, models_lr)
-pred_train  = score2label(score_lr_train, labels)
-pred_test   = score2label(score_lr_test, labels)
-
-acc_lr_train   = accuracy_score(y_train, pred_train)
-acc_lr_test    = accuracy_score(y_test, pred_test)
-auc_lr_train   = roc_auc_score(y_train, score_lr_train)
-auc_lr_test    = roc_auc_score(y_test, score_lr_test)
-
-print(f"Accuracy train: {100 * acc_lr_train:.2f} %")    # 81.16 %
-print(f"Accuracy test: {100 * acc_lr_test:.2f} %")      # 81.20 %
-print(f"AUC train: {100 * auc_lr_train:.2f} %")         # 72.62 %
-print(f"AUC test: {100 * auc_lr_test:.2f} %")           # 71.99 %
-w_lr = models_lr[0].w_
-
-#%% [TESTING LRVFL]
-from helpers import fit_lrvfl_models
-from sklearn.metrics import accuracy_score, roc_auc_score
-
-vfl_params = {
-    'p': 2,                             # probado con otros 'p' -> min lr=0.001
-    'lr': 0.2,
-    'max_iter': 100,                    # override lr_params (meter > )
-    'method': 'gd',
-    'taylor': False,
-    'w_lr': w_lr,                       # ojo, aqui es un 2D ndarray y no una lista
-    'test_data': (X_test.T, y_test)
-}
-
-# Fit
-coords, clients = fit_lrvfl_models(X_train, y_train, **(lr_params|vfl_params), mode='binary')
-
-# Metricas
-score_lrvfl_train = predict_models(X_train.T, coords)
-score_lrvfl_test  = predict_models(X_test.T, coords)
-pred_lrvfl_train  = score2label(score_lrvfl_train, labels)
-pred_lrvfl_test   = score2label(score_lrvfl_test, labels)
-
-acc_lrvfl_train   = accuracy_score(y_train, pred_lrvfl_train)
-acc_lrvfl_test    = accuracy_score(y_test, pred_lrvfl_test)
-auc_lrvfl_train   = roc_auc_score(y_train, score_lrvfl_train)
-auc_lrvfl_test    = roc_auc_score(y_test, score_lrvfl_test)
-
-print(f"Accuracy train: {100 * acc_lrvfl_train:.2f} %") # 80.81 %
-print(f"Accuracy test: {100 * acc_lrvfl_test:.2f} %")   # 80.84 %
-print(f"AUC train: {100 * auc_lrvfl_train:.2f} %")      # 72.35 %
-print(f"AUC test: {100 * auc_lrvfl_test:.2f} %")        # 71.73 %
-df_lrvfl = coords[0].get_results()
-
-#%% [EXTRA RESULTS]
-# Columnas extras de resultados con optimalidad, costes comm, tiempo y loss.
-from helpers import compute_extra_results, decision_function
+#%% ===================================================================================
+# %% [ESCENARIOS VFL]
+from helpers import run_grid_search, run_grid_search_lr, compute_extra_results, decision_function
 from sklearn.metrics import roc_auc_score
 
-train_params = {'X': X_train, 'y': y_train}
-# Extra params -> f_act, lam
-f_act_bcd, lam_bcd =  rolann_grid[-1].values()
-compute_extra_results(df_bcd,
-                      rolann=True,
-                      w_optim=w_rolann, 
-                      **train_params|{'lam':lam_bcd, 'f_act': f_act_bcd})
-# Extra params -> f_act, lam
-f_act_lrvfl, lam_lrvfl = 'logs', lr_params['lam']
-compute_extra_results(df_lrvfl,
-                      rolann=False,
-                      w_optim=w_lr,
-                      **train_params|{'lam':lam_lrvfl, 'f_act': lam_lrvfl}) 
+def compute_roc_auc(df, X, y, f_act, name):
+    df[name] = [roc_auc_score(y, decision_function(X, w, f_act)) for w in df.w_i]
+    return df
 
-df_bcd['auc_train'] = [roc_auc_score(y_train, decision_function(X_train, w, f_act_bcd))
-                       for w in df_bcd.w_i]
-df_bcd['auc_test']  = [roc_auc_score(y_test, decision_function(X_test, w, f_act_bcd))
-                       for w in df_bcd.w_i]
+#%% (1a) - Split balanceado - BCD ROLANN
+# BCD params
+bcd_grid  = {
+    #'p': [2, 4, 8, 12],                 # Split
+    'p': [2, 4],
+    'mode_bcd': ['sequential'],         # Modos
+    'lr': [1],                          # Learning rates modo paralelo
+    'tol': [0],                         # Tolerancia
+    'max_iter': [1000],                 # Max iteraciones
+    'heur': [False]                     # Heuristica
+}
+rolann_grid = {
+    #'f_act': ['logs', 'tanhip'],
+    #'lam': [.001, .1, 1, 100]
+    'f_act': ['logs'],
+    'lam': [.001, ]
+}
 
-df_lrvfl['auc_train'] = [roc_auc_score(y_train, decision_function(X_train, w, f_act_lrvfl))
-                         for w in df_lrvfl.w_i]
-df_lrvfl['auc_test']  = [roc_auc_score(y_test, decision_function(X_test, w, f_act_lrvfl))
-                         for w in df_lrvfl.w_i]
+# Lanzamos experimento
+exps = run_grid_search(X_train, y_train, X_test, y_test, rolann_grid|bcd_grid, mode='binary')
 
-#%% [PLOTTERS]
+# Unimos dataframes de cada prueba con resultados extra
+dfs = []
+for mdl, vfl_mdl in exps:
+    w_optim, f_act, lam = mdl[0].w_, mdl[0].f_act, mdl[0].lam
+    df      = vfl_mdl[0].get_results(name='bcd_bal')
+    extra   = compute_extra_results(df, w_optim=w_optim, X=X_train, y=y_train, lam=lam, f_act=f_act)
+    extra   = compute_roc_auc(extra, X_train, y_train, f_act, 'auc_train')
+    extra   = compute_roc_auc(extra, X_val, y_val, f_act, 'auc_val') 
+    extra   = compute_roc_auc(extra, X_test, y_test, f_act, 'auc_test')
+    dfs.append(extra)
+df_bcd = pd.concat(dfs)
+
+
+#%% (1b) - Split balanceado - VFL LR
+from sklearn.linear_model import LogisticRegression
+
+vfl_grid = {
+    'p': [2, 4],
+    'lr': [.1],
+    'method': ['gd'],
+    'taylor': [False],
+    }
+lr_grid = {
+    'lam': [.001],
+    'tol': [0],
+    'max_iter': [1000],
+}
+
+# Lanzamos experimento
+exps_lr = run_grid_search_lr(X_train, y_train, X_test, y_test, lr_grid|vfl_grid, mode='auto')   
+
+# Unimos dataframes con resultados extra
+dfs = []
+for mdl, vfl_mdl in exps_lr:
+    w_optim = mdl[0].w_
+    if isinstance(mdl[0], LogisticRegression):  f_act, lam = 'logs',    1 / mdl[0].C
+    else:                                       f_act, lam = 'linear',  mdl[0].alpha
+    df      = vfl_mdl[0].get_results(name='lr_bal')
+    extra   = compute_extra_results(df, rolann=False, w_optim=w_optim, X=X_train, y=y_train, lam=lam, f_act=f_act)
+    extra   = compute_roc_auc(extra, X_train, y_train, f_act, 'auc_train')
+    extra   = compute_roc_auc(extra, X_val, y_val, f_act, 'auc_val') 
+    extra   = compute_roc_auc(extra, X_test, y_test, f_act, 'auc_test')
+    dfs.append(extra)
+df_lr = pd.concat(dfs)
+
+
+#%% (1c) - Split balanceado - FedTree
+from tqdm import tqdm
+from sklearn.model_selection import ParameterGrid
+from fedtree import FLClassifier
+
+ft_params = {'mode': 'vertical', 'partition_mode': 'vertical', 'privacy_tech': 'none', 'seed': SEED, 'verbose': 0}
+ft_grid = {
+    'n_parties': [2, 4],
+    #'max_depth': [3, 6],
+    #'n_trees':  [50, 100],
+    #'learning_rate': [.05, .1],
+    'max_depth': [3,],
+    'n_trees':  [10],
+    'learning_rate': [.1],
+    'max_num_bin': [32],
+    'lambda_ft': [1],
+}
+dfs = []
+for params in tqdm(ParameterGrid(ft_grid), desc='FedTree'):
+    ft_mdl = FLClassifier(**ft_params)
+    ft_mdl.set_params(**params)
+    ft_mdl.fit(X_train, y_train)
+    df = ft_mdl.get_results(train_Xy=(X_train, y_train), test_Xy=(X_test, y_test), name='ft_bal')
+    df = df.assign(**params)
+    dfs.append(df)
+df_ft = pd.concat(dfs)
+
+
+#%% (1d) - Split balanceado - SplitNN
+from tqdm import tqdm
+from sklearn.model_selection import ParameterGrid
+from splitnn import SplitNNClassifier
+
+nn_params = {'shuffle':True, 'device':'cpu', 'verbose':False, 'random_state':SEED, 'snapshot_frequency':1}
+nn_grid = {
+    # Arquitectura
+    'n_parties':            [2, 4],                 # int
+    'hidden_dims_clients':  [(16,), (64, 16)],      # tuple
+    'hidden_dims_server':   [(32,), (64, 32)],      # tuple
+    'activation':           ['relu'],               # 'relu'|'tanh'|'gelu'
+
+    # Ites
+    'epochs':               [50],                   # int
+    'batch_size':           [256],                  # int
+
+    # Early stop        
+    'early_stopping':       [False],                # bool
+    'validation_fraction':  [0.0],                  # float (if ↑ True)
+    'patience':             [10],                   # int   (if ↑ True)
+    'min_delta':            [0],                    # float (if ↑ True)
+
+    # Optimizador       
+    #'learning_rate':        [.001, .003],           # float
+    'learning_rate':        [.001],
+    'optimizer':            ['adamw'],              # 'sgd'|'adam'|'adamw'
+    'momentum':             [0.0],                  # float
+    'weight_decay':         [1e-4],                 # float
+    #'dropout':              [0, .2],                # float (0<=dropout<1)
+    'dropout':              [0]
+}
+
+dfs = []
+for params in tqdm(ParameterGrid(nn_grid), desc='SplitNN'):
+    nn_mdl = SplitNNClassifier(**nn_params)
+    nn_mdl.set_params(**params)
+    nn_mdl.fit(X_train, y_train)
+    batch = nn_mdl.batch_history_.set_index('iter').sort_index()
+    df = nn_mdl.get_results(train_Xy=(X_train, y_train), test_Xy=(X_test, y_test), name='nn_bal')
+    df = df.assign(**params|{k:str(v) for k,v in params.items() if k.startswith('hidden')}) # hidden_* como strings
+    df = df.assign(hidden_dims=df.hidden_dims_clients + "/" + df.hidden_dims_server)        # arq. global en un campo
+    dfs.append(df)
+df_nn = pd.concat(dfs)
+
+#%%  Guardamos resultados
+import pandas as pd
+
+df_lm = pd.concat([             # linear models
+    df_bcd.rename(columns={'diff_w_rolann':'diff_w_optim'}),
+    df_lr.rename(columns={'diff_w_lr':'diff_w_optim'}).assign(time_setup=0)
+])
+ruta_fichero = Path.cwd() / "credit.pkl"
+pd.to_pickle({"lm": df_lm, "fedtree": df_ft, "splitnn": df_nn}, Path.cwd() / fichero)
+
+#%% ===================================================================================
+#%% [EXPLORACION RESULTADOS]
+import pandas as pd
 from plotters import plot_sns, plot_weights_comparison
+
 sns_params = {
     'x': 'iter',        # Eje X
     'y': 'diff_Z',      # Eje Y
@@ -318,424 +307,20 @@ sns_params = {
     'linewidth': 1.5,   # etc
     'palette': 'bright',
 }
-
-#%% [PLOTS BCD & LRVFL]
-dfs = pd.concat([df_bcd.assign(name='bcd').rename(columns={'diff_w_rolann': 'diff_w_optim'}),
-                 df_lrvfl.assign(name='lrvfl').rename(columns={'diff_w_lr': 'diff_w_optim'})])
-
-plot_sns(dfs, plot_log=False, **sns_params|{'y': 'auc_train', 'hue': 'name', 'style': 'lr'})
-plot_sns(dfs, plot_log=True,  **sns_params|{'y': 'diff_w_optim', 'hue': 'name', 'style': 'lr'})
-
-#%% [TEST FEDTREE]
-from fedtree import FLClassifier
-
-# VFL params
-ft_vfl_params = {
-    'n_parties': 2,                     # num nodos
-    'partition': 1,                     # 0= cada nodo su Xi, 1=FedTree reparte equitativamente variables
-    'mode': "vertical",                 # horizontal|vertical
-    'partition_mode': "vertical",       # idem
-    'propose_split': "server",          # split_points, dejar en 'server' (default)
-    'merge_histogram': "server",        # idem
-    'privacy_tech':"none",              # SMPC: 'none'|'he'|'dp' (en caso de 'dp', meter privacy_budget)
-    'privacy_budget': 10,               # ↑ differential privacy
-    'seed': SEED,
-    #n_hori=2,                          # ?
-    #n_verti=2,                         
-    #alpha=100,                         
-    #variance=200,                      
-}
-# GBDT params
-ft_gbdt_params = {
-    'max_depth': 4,                     # profundidad árboles
-    'n_trees':  10,                     # num árboles
-    'lambda_ft':1,                      # L2 reg
-    'learning_rate':1,                  # learning rate
-    'objective':"binary:logistic",      # f.obj: 'reg:linear'|'reg:logistic'|'binary:logistic'
-    'verbose': 0,                       # 0|1             
-    #gamma=1,                           # ?
-    #min_child_weight=1,                
-    #column_sampling_rate=1,
-    #n_parallel_trees=1,
-    #num_class=1,
-    #n_device=1,
-    'max_num_bin': 36,
-    #ins_bagging_fraction=1.0,
-    #reorder_label=0,
-    #bagging=0,
-    #constant_h = 0.0,
-    #tree_method="auto"
-}
-model = FLClassifier(**ft_gbdt_params|ft_vfl_params)
-
-# Entrenamos
-from sklearn.metrics import accuracy_score, roc_auc_score
-model.fit(X_train, y_train)
-score_ft_train = model.predict_proba(X_train)[:,1]  # clase positiva
-score_ft_test  = model.predict_proba(X_test)[:,1]   # clase positiva
-
-acc_ft_train = accuracy_score(y_train, (score_ft_train > .5).astype(int))
-auc_ft_train = roc_auc_score(y_train, score_ft_train) 
-acc_ft_test = accuracy_score(y_test, (score_ft_test > .5).astype(int))
-auc_ft_test = roc_auc_score(y_test, score_ft_test) 
-
-print(f"Accuracy train: {100 * acc_ft_train:.2f} %")   # 89.95 %
-print(f"Accuracy test: {100 * acc_ft_test:.2f} %")     # 79.11 %
-
-print(f"AUC train: {100 * auc_ft_train:.2f} %")   # 94.36 %
-print(f"AUC test: {100 * auc_ft_test:.2f} %")     # 73.90 %
-
-# EVOLUCION METRICAS:
-df_ft = model.get_results(train_Xy=(X_train, y_train), test_Xy=(X_test, y_test))
-df_ft.iloc[:, 4:].plot(subplots=[('acc_test', 'acc_train'), ('auc_test', 'auc_train')],
-                       layout=(1,2), figsize=(20,8))
-
-#%% [TEST GSCV FEDTREE]
-# GridSearch FEDTREE
-from sklearn.model_selection import GridSearchCV, PredefinedSplit
-
-Xtrainval = np.concatenate([X_train, X_val])
-ytrainval = np.concatenate([y_train, y_val])
-
-# -1: entrenamiento, 0: validación
-test_fold = np.concat([np.full(len(X_train), -1), np.zeros(len(X_val), dtype=int)])
-cv_val = PredefinedSplit(test_fold)
-
-# GSCV: n_jobs: 1 para evitar problemas con implementación paralelizada en C++
-#       refit: False para entrenar el mejor modelo más adelante
-#       cv: PredefinedSplit para fijar (X_val, y_val) 
-#       scoring: 'roc_auc'|'neg_root_mean_squared_error'
-params = {'max_depth':[2, 4], 'n_trees': [10, 20]}
-gscv_ft = GridSearchCV(model, params, scoring='roc_auc', cv=cv_val, n_jobs=1, error_score='raise')
-gscv_ft.fit(Xtrainval, ytrainval)
-
-# Mejor modelo
-best_model = gscv_ft.best_estimator_
-df_gscv_ft = pd.DataFrame(gscv_ft.cv_results_)
-print(f"Mejores params FT: {gscv_ft.best_params_}")
-
-#%% [TEST SPLITNN]
-from splitnn import SplitNNClassifier
-
-nn_vfl_params = {
-    'n_parties':            2,          # int
-    'hidden_dims_clients':  (4,2),      # tuple
-    'hidden_dims_server':   (6,),       # tuple
-    'activation':           'relu',     # 'relu'|'tanh'|'gelu'
-
-    'epochs':               100,        # int
-    'batch_size':           64,         # int
-    
-    'early_stopping':       False,      # bool
-    'validation_fraction':  0.0,        # float (if ↑ True)
-    'patience':             10,         # int   (if ↑ True)
-    'min_delta':            0,        # float (if ↑ True)
-}
-
-nn_opt_params = {
-    'learning_rate':        .05,       # float
-    'optimizer':            'sgd',      # 'sgd'|'adam'|'adamw'
-    'momentum':             0.0,        # float
-    'dropout':              0.0,        # float (0<=dropout<1)
-    'weight_decay':         0.0,        # float
-}
-
-nn_misc_params = {
-    'shuffle': False,
-    'device': 'cpu',
-    'verbose': True,
-    'random_state': SEED,
-    'snapshot_frequency': 1,
-}
-
-# Model info: batch_history_, epoch_history_
-from sklearn.metrics import roc_auc_score, accuracy_score, log_loss
-
-model = SplitNNClassifier(**nn_vfl_params|nn_opt_params|nn_misc_params)
-model.fit(X_train, y_train)
-
-# Metricas
-score_nn_train = model.predict_proba(X_train)[:,1]
-score_nn_test = model.predict_proba(X_test)[:,1]
-
-acc_nn_train = accuracy_score(y_train, model.predict(X_train))
-acc_nn_test = accuracy_score(y_test, model.predict(X_test))
-
-auc_nn_train = roc_auc_score(y_train, score_nn_train)
-auc_nn_test = roc_auc_score(y_test, score_nn_test)
-
-print(f"Accuracy train: {100 * acc_nn_train:.2f} %")   # 82.14 %
-print(f"Accuracy test: {100 * acc_nn_test:.2f} %")     # 81.93 %
-
-print(f"AUC train: {100 * auc_nn_train:.2f} %")   # 77.93 %
-print(f"AUC test: {100 * auc_nn_test:.2f} %")     # 77.61 %
-
-# Evolucion metricas:
-df_nn = model.get_results(train_Xy=(X_train, y_train), test_Xy=(X_test, y_test))
-df_nn.iloc[:, 1:].plot(subplots=[('acc_test', 'acc_train'),
-                                 ('auc_test', 'auc_train'),
-                                 ('logloss_test', 'logloss_train')],
-                       layout=(1,3), figsize=(20,8))
-
-#%% [TEST GSCV SPLITNN]
-# GridSearch SplitNN
-from sklearn.model_selection import GridSearchCV, PredefinedSplit
-
-Xtrainval = np.concatenate([X_train, X_val])
-ytrainval = np.concatenate([y_train, y_val])
-
-# -1: entrenamiento, 0: validación
-test_fold = np.concat([np.full(len(X_train), -1), np.zeros(len(X_val), dtype=int)])
-cv_val = PredefinedSplit(test_fold)
-
-# GSCV: n_jobs: 1 para evitar problemas con implementación paralelizada en C++
-#       cv: PredefinedSplit para
-params = {'learning_rate': [.05, .5], 'optimizer': ['adam']}
-gscv_nn = GridSearchCV(model, params, scoring='roc_auc', cv=cv_val, n_jobs=1, error_score='raise')
-gscv_nn.fit(Xtrainval, ytrainval)
-
-# Mejor modelo
-best_model = gscv_nn.best_estimator_
-df_gscv_nn = pd.DataFrame(gscv_nn.cv_results_)
-print(f"Mejores params FT: {gscv_nn.best_params_}")
-
-#%% ===================================================================================
-# %% [ESCENARIOS VFL]
-from helpers import run_grid_search, run_grid_search_lr, merge_df_gridsearch, compute_extra_results
-df_all_lst = []
-
-#%% (1) - Split natural en 2 y 4 nodos - BCD ROLANN
-feat_pay  = len(pay_cols)
-feat_demo = len(num_demo_cols) + len(X_cat_demo.columns)
-split2 = [feat_pay, feat_demo]
-split4 = [6, 6, 6, 11]
-# BCD params
-param_grid  = {
-    'p': [split2, split4],                          # Reparto: [[vars pago, vars demograficas]]
-    'mode_bcd': ['parallel', 'sequential'],         # Modos
-    'lr': [.2],                                     # Learning rates modo paralelo
-    'tol': [0],                                     # Tolerancia
-    'max_iter': [5000],                             # Max iteraciones
-    }
-print(param_grid)
-
-# Lanzamos experimento
-exps = run_grid_search(X_train, y_train, X_test, y_test, rolann_grid|param_grid, mode='binary')
-
-# (exps) es una lista de tuplas (mdls_rolann, mdls_bcd); a su vez, mdls_* son listas de n_outputs elementos (1 por clase/salida)
-w_rolann = exps[0][0][0].w_
-
-# Unimos los resultados de cada prueba en un solo dataframe
-df = merge_df_gridsearch(exps, name='bcd_natural')
-
-# Calculamos resultados complementarios: loss, tiempo total, suboptimalidad y costes comm
-df = compute_extra_results(df, w_optim=w_rolann, X=X_train, y=y_train, lam=lam, f_act=f_act)
-
-#%% (1) - Split natural en 2 y 4 nodos - LR VFL
-lr_grid = {
-    'lam': [lam],                   # Regularización L2
-    'tol': [0],
-    'max_iter': [5000]
-    }
-vfl_grid = {
-    'p': [split2, split4],
-    'lr': [.2],
-    'method': ['gd', 'bfgs'],
-    'taylor': [False]
-    }
-
-# Lanzamos experimento - auto=binary | ovr=multi_class
-exps_lr = run_grid_search_lr(X_train, y_train, X_test, y_test, lr_grid|vfl_grid, mode='auto')   
-
-# Sol. optima LR
-w_lr = exps_lr[0][0][0].w_
-
-# Unimos los resultados de cada prueba en un solo dataframe
-df_lr = merge_df_gridsearch(exps_lr, name='lr_natural')
-
-# Calculamos resultados complementarios: loss, tiempo total, suboptimalidad y costes comm
-df_lr = compute_extra_results(df_lr, w_optim=w_lr, rolann=False, X=X_train, y=y_train, lam=lam)
-
-# Guardamos en lista de resultados ambos experimentos
-df_all_lst.extend([df, df_lr])
-
-#%% (2) - Split balanceado - BCD ROLANN
-m, m_min = X_train.shape[1], 4
-num_groups = 4
-# BCD params
-param_grid  = {
-    'p': [2, 4, 8, 12],                             # Split
-    'mode_bcd': ['sequential'],         # Modos
-    'lr': [1],                                      # Learning rates modo paralelo
-    'tol': [0],                                     # Tolerancia
-    'max_iter': [1000],                             # Max iteraciones
-    'heur': [False]                                  # Heuristica
-}
-#p_bal = np.geomspace(m, m_min, num_groups, dtype=int).tolist()
-#param_grid['p'] = p_bal # 29 atributos, 4 minimo, 5 grupos para geomspace => [29, 14, 7, 4]
-print(param_grid)
-
-# Lanzamos experimento
-exps = run_grid_search(X_train, y_train, X_test, y_test, rolann_grid|param_grid, mode='binary')
-
-# Unimos los resultados de cada prueba en un solo dataframe
-df = merge_df_gridsearch(exps, name='bcd_bal')
-
-# Calculamos resultados complementarios: loss, tiempo total, suboptimalidad y costes comm
-df_bal = compute_extra_results(df, w_optim=w_rolann, X=X_train, y=y_train, lam=lam, f_act=f_act)
-
-#%% (2) - Split balanceado - LR VFL
-vfl_grid['p'] = p_bal
-
-# Lanzamos experimento
-exps_lr = run_grid_search_lr(X_train, y_train, X_test, y_test, lr_grid|vfl_grid, mode='auto')   
-
-# Unimos los resultados de cada prueba en un solo dataframe
-df_lr = merge_df_gridsearch(exps_lr, name='lr_bal')
-
-# Calculamos resultados complementarios: loss, tiempo total, suboptimalidad y costes comm
-df_lr_bal = compute_extra_results(df_lr, w_optim=w_lr, rolann=False, X=X_train, y=y_train, lam=lam)
-
-# Guardamos en lista de resultados ambos experimentos
-df_all_lst.extend([df_bal, df_lr_bal])
-
-#%% (3) - Split desbalanceado - CORRELACION -
-# Generar estas particiones es una tarea computacionalmente intensiva, por lo
-# que cacheamos los índices de las divisiones realizadas para futuras ocasiones
-beta_lst = [0, .5, 1]
-p_desbal = p_bal[1:] + [2]    # quitamos 1era opcion p_bal=29 que corresponde a 1 variable/nodo
-
-from pathlib import Path
-import pickle
-
-# Si está guardada se carga y si no se genera
-save = True
-if (pathdir := Path.cwd().joinpath('cache', 'credit')).is_dir():
-    if (pathfile := pathdir.joinpath('correlacion.pkl')).is_file():
-        with open(pathfile, "rb") as f:
-            dict_corrs = pickle.load(f)
-            save = False
-else:
-    pathdir.mkdir(parents=True)
-
-if save:
-    from vertibench.Splitter import CorrelationSplitter
-    dict_corrs = {beta: {} for beta in beta_lst}
-
-    for p in p_desbal:
-        print(f"CorrelationSplitter para p={p} ...")
-        corr_splitter = CorrelationSplitter(num_parties=p, seed=1, gpu_id=0, n_jobs=1)
-        corr_splitter.fit(X_train)
-        for beta in beta_lst:
-            print(f"\tObteniendo indices con beta={beta} ...")
-            beta_idx = corr_splitter.split_indices(X_train, beta=beta)
-            dict_corrs[beta][p] = {node: list(map(int, idx)) for node, idx in enumerate(beta_idx)}
-
-    with open(pathfile, "wb") as f:
-        pickle.dump(dict_corrs, f)
-
-print(f"Split correlación realizado: {p_desbal} nodos con {beta_lst} betas")
-# Debug dict_imps - reparto de columnas asociadas a beta=0 y p=4
-for node, cols in dict_corrs[0][4].items():
-    print(f"Node {node+1} - {list(Xtrain.columns[cols])}")
-
-#%% Lanzamos experimentos CORRELACION - BCD ROLANN
-df_lst = []
-for beta in beta_lst:
-    print(f"Experimento correlación, beta={beta}. Preparando params BCD ROLANN...")
-    param_grid['p'] = list(dict_corrs[beta].values())
-    # Batería de pruebas
-    exps = run_grid_search(X_train, y_train, X_test, y_test, rolann_grid|param_grid, mode='binary')
-    df = merge_df_gridsearch(exps, name=f'bcd_desbal_corr_{beta}')
-    df = compute_extra_results(df, w_optim=w_rolann, X=X_train, y=y_train, lam=lam, f_act=f_act)
-    df_lst.append(df)
-
-# Guardamos resultados experimentos
-df_all_lst.extend(df_lst)
-
-#%% Lanzamos experimentos CORRELACION - LR VFL
-df_lst_lr = []
-for beta in beta_lst:
-    print(f"Experimento correlación, beta={beta}. Preparando params LRVFL...")
-    vfl_grid['p'] = list(dict_corrs[beta].values())
-    # Batería de pruebas
-    exps_lr = run_grid_search_lr(X_train, y_train, X_test, y_test, lr_grid|vfl_grid, mode='auto')   
-    df_lr = merge_df_gridsearch(exps_lr, name=f'lr_desbal_corr_{beta}')
-    df_lr = compute_extra_results(df_lr, w_optim=w_lr, rolann=False, X=X_train, y=y_train, lam=lam)
-    df_lst_lr.append(df_lr)
-
-# Guardamos resultados experimentos
-df_all_lst.extend(df_lst_lr)
-
-#%% (4) - Split desbalanceado - IMPORTANCIA -
-# Aunque el split por importancia es mas eficiente computacionalmente, igualmente
-# cacheamos los índices de las divisiones realizadas para futuras ocasiones
-alpha_lst = [.1, 1, 10]
-p_desbal = p_bal[1:] + [2]    # quitamos 1era opcion p_bal=29 que corresponde a 1 variable/nodo
-
-from pathlib import Path
-import pickle
-
-# Si está guardada se carga y si no se genera
-save = True
-if (pathdir := Path.cwd().joinpath('cache', 'credit')).is_dir():
-    if (pathfile := pathdir.joinpath('importancia.pkl')).is_file():
-        with open(pathfile, "rb") as f:
-            dict_imps = pickle.load(f)
-            save = False
-else:
-    pathdir.mkdir(parents=True)
-
-if save:
-    from vertibench.Splitter import ImportanceSplitter
-    dict_imps = {alpha: {} for alpha in alpha_lst}
-
-    for p in p_desbal:
-        for alpha in alpha_lst:
-            print(f"ImportanceSplitter para p={p}, alpha={alpha}...")
-            imp_splitter = ImportanceSplitter(num_parties=p, seed=1, weights=alpha)
-            alpha_idx = imp_splitter.split_indices(X_train)
-            dict_imps[alpha][p] = {node: list(map(int, idx)) for node, idx in enumerate(alpha_idx)}
-
-    with open(pathfile, "wb") as f:
-        pickle.dump(dict_imps, f)
-
-print(f"Split importancia realizado: {p_desbal} nodos con {alpha_lst} alfas")
-# Debug dict_imps - reparto de columnas asociadas a alpha=0.1 y p=4
-for node, cols in dict_imps[0.1][4].items():
-    print(f"Node {node+1} - {list(Xtrain.columns[cols])}")
-
-#%% Lanzamos experimentos IMPORTANCIA - BCD ROLANN
-df_lst = []
-for alfa in alpha_lst:
-    print(f"Experimento importancia, alfa={alfa}. Preparando params BCD ROLANN...")
-    param_grid['p'] = list(dict_imps[alfa].values())
-    # Batería de pruebas
-    exps = run_grid_search(X_train, y_train, X_test, y_test, rolann_grid|param_grid, mode='binary')
-    df = merge_df_gridsearch(exps, name=f'bcd_desbal_imp_{alfa}')
-    df = compute_extra_results(df, w_optim=w_rolann, X=X_train, y=y_train, lam=lam, f_act=f_act)
-    df_lst.append(df)
-
-# Guardamos resultados experimentos
-df_all_lst.extend(df_lst)
-
-#%% Lanzamos experimentos IMPORTANCIA - LR VFL
-df_lst_lr = []
-for alfa in alpha_lst:
-    print(f"Experimento importancia, alfa={alfa}. Preparando params LRVFL...")
-    vfl_grid['p'] = list(dict_imps[alfa].values())
-    # Batería de pruebas
-    exps_lr = run_grid_search_lr(X_train, y_train, X_test, y_test, lr_grid|vfl_grid, mode='auto')   
-    df_lr = merge_df_gridsearch(exps_lr, name=f'lr_desbal_imp_{alfa}')
-    df_lr = compute_extra_results(df_lr, w_optim=w_lr, rolann=False, X=X_train, y=y_train, lam=lam)
-    df_lst_lr.append(df_lr)
-
-# Guardamos resultados experimentos
-df_all_lst.extend(df_lst_lr)
-
-#%% Concatenamos todos los dataframes y guardamos en un gigante DF para posterior análisis
-df_credit = pd.concat(df_all_lst)
-df_credit.info()
-df_credit.to_excel("results/credit/df_short2.xlsx", index=False)
+ruta_fichero = Path.cwd() / "credit.pkl"
+df_mdls = pd.read_pickle(ruta_fichero)
 
 # %%
+plot_sns(df_all, plot_log=False, **sns_params|{'y': 'auc_train', 'hue': 'name', 'style': 'lr'})
+plot_sns(df_all, plot_log=True, **sns_params|{'y': 'diff_w', 'hue': 'name', 'style': 'lr'})
+bcd_p4_w = exps[1][0][0].w_
+bcd_p2_w = exps[0][0][0].w_
+plot_weights_comparison(bcd_p2_w, bcd_p4_w, 'P2', 'P4', 'BCD')
+plot_weights_comparison(bcd_p2_w, exps[0][1][0].w_, 'CENT', 'BCDP2')
+plot_weights_comparison(bcd_p2_w, exps[1][1][0].w_, 'CENT', 'BCDP4')
+lr_p2_w=exps_lr[0][0][0].w_
+lr_p4_w=exps_lr[1][0][0].w_
+plot_weights_comparison(lr_p2_w, lr_p4_w, 'P2', 'P4', 'LR')
+plot_weights_comparison(lr_p2_w, exps[0][1][0].w_, 'CENT', 'VFLP2', 'LR')
+plot_weights_comparison(lr_p2_w, exps[1][1][0].w_, 'CENT', 'VFLP4', 'LR')
+plot_sns(df_ft, plot_log=False, **sns_params|{'y': 'acc_train', 'size': 'n_parties', 'hue': 'learning_rate', 'style':None})
