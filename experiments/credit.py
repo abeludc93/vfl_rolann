@@ -12,13 +12,18 @@ Experiment with the UCI ML - Default Credit Dataset.
 # we update PYTHONPATH to include the root directory (cwd parent)
 import sys
 from pathlib import Path
-SEED = 1
+import argparse
 
-if __file__ is None:
-    p = Path.cwd().parent
-else:
-    p = Path(__file__).parents[1]
+# pythonpath
+if __file__ is None:    p = Path.cwd().parent
+else:                   p = Path(__file__).parents[1]
 sys.path.insert(0, str(p))
+
+# cmd parser 
+parser = argparse.ArgumentParser()
+parser.add_argument("--seed", type=int, default=1)
+args = parser.parse_args([] if "ipykernel" in sys.modules else None)
+SEED = args.seed
 
 # %% [1. DATASET]
 from ucimlrepo import fetch_ucirepo
@@ -88,7 +93,7 @@ Xval, Xtest, yval, ytest = \
     train_test_split(Xvaltest, yvaltest, test_size=0.5, stratify=yvaltest, random_state=SEED)
 
 # Centrado de datos (etiquetas)
-Xtrainbal, ytrainbal = balance_train_data(Xtrain, ytrain)
+Xtrainbal, ytrainbal = balance_train_data(Xtrain, ytrain, random_state=SEED)
 
 # Normalización (datos entrada)
 scaler = StandardScaler().set_output(transform='pandas')
@@ -148,7 +153,8 @@ def compute_roc_auc(df, X, y, f_act, name):
 bcd_grid  = {
     #'p': [2, 4, 8, 12],                    # split
     'p': [2, 4],
-    'mode_bcd': ['sequential', 'parallel'], # modes
+    #'mode_bcd': ['sequential', 'parallel'], # modes
+    'mode_bcd': ['sequential'],
     'lr': [1],                              # learning rate
     'tol': [0],                             # tol diff_Z
     'max_iter': [1000],                     
@@ -173,7 +179,7 @@ for mdl, vfl_mdl in exps:
     extra   = compute_roc_auc(extra, X_train, y_train, f_act, 'auc_train')
     extra   = compute_roc_auc(extra, X_val, y_val, f_act, 'auc_val') 
     extra   = compute_roc_auc(extra, X_test, y_test, f_act, 'auc_test')
-    dfs.append(extra)
+    dfs.append(extra.assign(lam=lam))
 df_bcd = pd.concat(dfs)
 
 
@@ -206,7 +212,7 @@ for mdl, vfl_mdl in exps_lr:
     extra   = compute_roc_auc(extra, X_train, y_train, f_act, 'auc_train')
     extra   = compute_roc_auc(extra, X_val, y_val, f_act, 'auc_val') 
     extra   = compute_roc_auc(extra, X_test, y_test, f_act, 'auc_test')
-    dfs.append(extra)
+    dfs.append(extra.assign(lam=lam))
 df_lr = pd.concat(dfs)
 
 
