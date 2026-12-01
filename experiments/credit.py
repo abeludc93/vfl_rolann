@@ -146,13 +146,13 @@ def compute_roc_auc(df, X, y, f_act, name):
 #%% (1a) - Split balanceado - BCD ROLANN
 # BCD params
 bcd_grid  = {
-    #'p': [2, 4, 8, 12],                 # Split
+    #'p': [2, 4, 8, 12],                    # split
     'p': [2, 4],
-    'mode_bcd': ['sequential'],         # Modos
-    'lr': [1],                          # Learning rates modo paralelo
-    'tol': [0],                         # Tolerancia
-    'max_iter': [1000],                 # Max iteraciones
-    'heur': [False]                     # Heuristica
+    'mode_bcd': ['sequential', 'parallel'], # modes
+    'lr': [1],                              # learning rate
+    'tol': [0],                             # tol diff_Z
+    'max_iter': [1000],                     
+    'heur': [True]                          # parallel heuristic
 }
 rolann_grid = {
     #'f_act': ['logs', 'tanhip'],
@@ -304,9 +304,12 @@ sys.path.insert(0, str(p))
 
 # Leemos fichero con dataframes
 import pandas as pd
-from plotters import plot_sns, plot_weights_comparison
 ruta_fichero = Path.cwd() / "credit.pkl"
 df_mdls = pd.read_pickle(ruta_fichero)
+df_lm, df_ft, df_nn = df_mdls['lm'], df_mdls['fedtree'], df_mdls['splitnn']
+
+# Plotters
+from plotters import plot_sns, plot_weights_comparison
 sns_params = {
     'x': 'iter',        # Eje X
     'y': 'diff_Z',      # Eje Y
@@ -316,9 +319,9 @@ sns_params = {
     'linewidth': 1.5,   # etc
     'palette': 'bright',
 }
-df_lm, df_ft, df_nn = df_mdls['lm'], df_mdls['fedtree'], df_mdls['splitnn']
 
 # %%
+plot_sns(df_bcd.query("iter<40"), plot_log=True, **sns_params|{'y': 'diff_w', 'hue':'mode', 'style':'lr'})
 plot_sns(df_all, plot_log=False, **sns_params|{'y': 'auc_train', 'hue': 'name', 'style': 'lr'})
 plot_sns(df_all, plot_log=True, **sns_params|{'y': 'diff_w', 'hue': 'name', 'style': 'lr'})
 bcd_p4_w = exps[1][0][0].w_
