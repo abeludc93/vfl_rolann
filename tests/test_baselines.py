@@ -185,6 +185,7 @@ bcd_params = {
                 'tol':      0,
                 'mode_bcd': 'sequential',
                 'lr':       1,
+                'init': 'zero',
 }
 test_data = {
                 'w_rolann': [mdl.w_ for mdl in models], # envolvemos en una lista cada output
@@ -255,7 +256,8 @@ vfl_params = {
     'method': 'gd',
     'taylor': False,
     'w_lr': w_lr,                       # ojo, aqui es un 2D ndarray y no una lista
-    'test_data': (X_test.T, y_test)
+    'test_data': (X_test.T, y_test),
+    'init': 'zero',
 }
 
 # Fit
