@@ -291,13 +291,22 @@ df_lm = pd.concat([             # linear models
     df_lr.rename(columns={'diff_w_lr':'diff_w_optim'}).assign(time_setup=0)
 ])
 ruta_fichero = Path.cwd() / "credit.pkl"
-pd.to_pickle({"lm": df_lm, "fedtree": df_ft, "splitnn": df_nn}, Path.cwd() / fichero)
+pd.to_pickle({"lm": df_lm, "fedtree": df_ft, "splitnn": df_nn}, ruta_fichero)
 
 #%% ===================================================================================
 #%% [EXPLORACION RESULTADOS]
+from pathlib import Path
+import sys
+# pythonpath 
+if __file__ is None:    p = Path.cwd().parent
+else:                   p = Path(__file__).parents[1]
+sys.path.insert(0, str(p))
+
+# Leemos fichero con dataframes
 import pandas as pd
 from plotters import plot_sns, plot_weights_comparison
-
+ruta_fichero = Path.cwd() / "credit.pkl"
+df_mdls = pd.read_pickle(ruta_fichero)
 sns_params = {
     'x': 'iter',        # Eje X
     'y': 'diff_Z',      # Eje Y
@@ -307,8 +316,7 @@ sns_params = {
     'linewidth': 1.5,   # etc
     'palette': 'bright',
 }
-ruta_fichero = Path.cwd() / "credit.pkl"
-df_mdls = pd.read_pickle(ruta_fichero)
+df_lm, df_ft, df_nn = df_mdls['lm'], df_mdls['fedtree'], df_mdls['splitnn']
 
 # %%
 plot_sns(df_all, plot_log=False, **sns_params|{'y': 'auc_train', 'hue': 'name', 'style': 'lr'})
