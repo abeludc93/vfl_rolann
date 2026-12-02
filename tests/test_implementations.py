@@ -34,7 +34,7 @@ X_train, X_test = sc.transform(X_train), sc.transform(X_test)
 print(f"Muestras: {X.shape[0]} | Variables: {X.shape[1]}")
 print(f"TRAIN: {X_train.shape}/{y_train.shape} | TEST: {X_test.shape}/{y_test.shape}")
 
-#%% [2. BCD ROLANN PAR]
+#%% [2. BCD ROLANN IMPL]
 from helpers import run_grid_search
 from helpers import total_time
 import tenseal as ts
@@ -50,16 +50,18 @@ context.global_scale = 2**40
 
 # [BCD_ROLANN]
 bcd_grid = {
-    'p':        [2, 10],                        # VFL config
+    #'p':       [2, 10],                        
+    #'bcd_impl':['normal', 'par', 'sec', 'fhe'],
+    'p':        [2],                            # VFL config    
     'f_act':    ['logs'],                       # act fns
     'lam':      [0.001],                        # l2 regularization
     'mode_bcd': ['parallel'],                   # modes ('sequential' automatically sets lr=1)
     'lr':       [0.25],                         # learning rates
     'tol':      [0],                            # tolerance
     'max_iter': [100],                          # max iterations
-    'bcd_impl': ['normal', 'par', 'sec', 'fhe'],# BCD ROLANN implementations (parallel, SEC, FHE)
     'ctx':      [context],                      # TenSeal context for fhe impl
-
+    'bcd_impl': ['normal','fhe'],               # BCD ROLANN implementations (parallel, SEC, FHE),
+    'init': ['random'],                         # BCD init strategy
 }   # TOTAL: 4*4 = 16 RUNS
 
 # Results: a list of tuples ([mdl_rolann], [mdl_bcd_coords]), one for each run

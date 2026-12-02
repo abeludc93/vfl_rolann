@@ -185,7 +185,7 @@ bcd_params = {
                 'tol':      0,
                 'mode_bcd': 'sequential',
                 'lr':       1,
-                'init': 'zero',
+                'init': 'random',
 }
 test_data = {
                 'w_rolann': [mdl.w_ for mdl in models], # envolvemos en una lista cada output
