@@ -253,8 +253,7 @@ nn_params = {'shuffle':True, 'device':'cpu', 'verbose':False, 'random_state':SEE
 nn_grid = {
     # Arquitectura
     'n_parties':            [2, 4],                 # int
-    'hidden_dims_clients':  [(16,), (64, 16)],      # tuple
-    'hidden_dims_server':   [(32,), (64, 32)],      # tuple
+    #'hidden_dims_clients'|'hidden_dims_server'     # capas ocultas
     'activation':           ['relu'],               # 'relu'|'tanh'|'gelu'
 
     # Ites
@@ -276,9 +275,13 @@ nn_grid = {
     #'dropout':              [0, .2],                # float (0<=dropout<1)
     'dropout':              [0]
 }
+nn_grids = [ # emparejamos cada red para no mezclar/cruzar arquitecturas diferentes
+    nn_grid | {"hidden_dims_clients": [(16,)],      "hidden_dims_server": [(32,)]  },
+    nn_grid | {"hidden_dims_clients": [(64, 16)],   "hidden_dims_server": [(64,32)]},
+]
 
 dfs = []
-for params in tqdm(ParameterGrid(nn_grid), desc='SplitNN'):
+for params in tqdm(ParameterGrid(nn_grids), desc='SplitNN'):
     nn_mdl = SplitNNClassifier(**nn_params)
     nn_mdl.set_params(**params)
     nn_mdl.fit(X_train, y_train)
@@ -296,48 +299,7 @@ df_lm = pd.concat([             # linear models
     df_bcd.rename(columns={'diff_w_rolann':'diff_w_optim'}),
     df_lr.rename(columns={'diff_w_lr':'diff_w_optim'}).assign(time_setup=0)
 ])
-ruta_fichero = Path.cwd() / "credit.pkl"
+ruta_fichero = Path.cwd() / f"credit_{SEED}.pkl"
 pd.to_pickle({"lm": df_lm, "fedtree": df_ft, "splitnn": df_nn}, ruta_fichero)
 
 #%% ===================================================================================
-#%% [EXPLORACION RESULTADOS]
-from pathlib import Path
-import sys
-# pythonpath 
-if __file__ is None:    p = Path.cwd().parent
-else:                   p = Path(__file__).parents[1]
-sys.path.insert(0, str(p))
-
-# Leemos fichero con dataframes
-import pandas as pd
-ruta_fichero = Path.cwd() / "credit.pkl"
-df_mdls = pd.read_pickle(ruta_fichero)
-df_lm, df_ft, df_nn = df_mdls['lm'], df_mdls['fedtree'], df_mdls['splitnn']
-
-# Plotters
-from plotters import plot_sns, plot_weights_comparison
-sns_params = {
-    'x': 'iter',        # Eje X
-    'y': 'diff_Z',      # Eje Y
-    'hue': 'lr',        # Distinto color para cada Learning Rate
-    'style': 'mode',    # Distinto trazo (sólido, punteado) para SEQ vs PAR
-    'size': 'p',        # Distinto tamaño
-    'linewidth': 1.5,   # etc
-    'palette': 'bright',
-}
-
-# %%
-plot_sns(df_bcd.query("iter<40"), plot_log=True, **sns_params|{'y': 'diff_w', 'hue':'mode', 'style':'lr'})
-plot_sns(df_all, plot_log=False, **sns_params|{'y': 'auc_train', 'hue': 'name', 'style': 'lr'})
-plot_sns(df_all, plot_log=True, **sns_params|{'y': 'diff_w', 'hue': 'name', 'style': 'lr'})
-bcd_p4_w = exps[1][0][0].w_
-bcd_p2_w = exps[0][0][0].w_
-plot_weights_comparison(bcd_p2_w, bcd_p4_w, 'P2', 'P4', 'BCD')
-plot_weights_comparison(bcd_p2_w, exps[0][1][0].w_, 'CENT', 'BCDP2')
-plot_weights_comparison(bcd_p2_w, exps[1][1][0].w_, 'CENT', 'BCDP4')
-lr_p2_w=exps_lr[0][0][0].w_
-lr_p4_w=exps_lr[1][0][0].w_
-plot_weights_comparison(lr_p2_w, lr_p4_w, 'P2', 'P4', 'LR')
-plot_weights_comparison(lr_p2_w, exps[0][1][0].w_, 'CENT', 'VFLP2', 'LR')
-plot_weights_comparison(lr_p2_w, exps[1][1][0].w_, 'CENT', 'VFLP4', 'LR')
-plot_sns(df_ft, plot_log=False, **sns_params|{'y': 'acc_train', 'size': 'n_parties', 'hue': 'learning_rate', 'style':None})

@@ -257,7 +257,7 @@ vfl_params = {
     'taylor': False,
     'w_lr': w_lr,                       # ojo, aqui es un 2D ndarray y no una lista
     'test_data': (X_test.T, y_test),
-    'init': 'zero',                     # init strategy
+    'init': 'random',                     # init strategy
 }
 
 # Fit
