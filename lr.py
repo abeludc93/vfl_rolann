@@ -294,7 +294,7 @@ class LRCoordinator:
                 self.history['diff_w_lr'].append(diff_w_lr)
 
             # Información de iteración para estudio - monitorización métricas alcanzadas
-            mapped_pred = map_pred(y_pred)
+            mapped_pred = map_pred(f_act(Z))    # antes (y_pred) que corresponde con el Z_iter viejo
             score_train = metric_fn(self.y, mapped_pred)
             score_test = np.nan
             if self.test_data:
