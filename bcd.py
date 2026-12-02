@@ -149,8 +149,8 @@ class BCDCoordinator:
         # Creamos historial y volcamos datos estáticos
         self._init_history(max_iter, tol, mode, init, heur, (perf_counter()-t_setup))
         # Inicializamos variables BCD_ROLANN: $\bar{d}, \mathbf{Z}, \mathbf{w}$
-        d_bar, Z, z_dict = self._init_params(init)
         w = self._init_weights(init)
+        d_bar, Z, z_dict = self._init_params()
 
         # [LOOP]
         for iter in range(max_iter):
@@ -244,7 +244,7 @@ class BCDCoordinator:
         self.hparams = {'max_iter': max_iter, 'tol': tol, 'mode': mode, 'init': init,
                         'p': num_p, 'f_act': fact, 'heur': heur, 'time_setup': t_setup}
 
-    def _init_params(self, init):
+    def _init_params(self):
         # Variables bucle BCD_ROLANN:
         # necesitamos `d_bar`, input neto de los clientes `z_dict` y global `Z` 
 
@@ -254,18 +254,22 @@ class BCDCoordinator:
         _, f_inv, _ = load_act_fn(self.f_act)
         d_bar = f_inv(d)
 
-        # Z global: un init aleatorio enmascara el $d_bar$ en la 1era iter
-        Z = np.zeros_like(d) if init == 'zero' else np.random.rand(d.shape)
-
         # Dict Z:   {cliente: input neto} 
         z_dict = {c.id: c.get_net_input() for c in self.clients} # {id: z_i}
+
+        # Z global: un init aleatorio enmascara el $d_bar$ en la 1era iter
+        Z = sum(z_dict.values())
 
         return d_bar, Z, z_dict
     
     def _init_weights(self, init):
         # Inicializa con ceros o aleatoriamente el vector col. de pesos finales
-        m = sum([len(c.w) for c in self.clients])
-        w = np.zeros([m, 1]) if init == 'zero' else np.random.rand(m, 1)
+        w_lst = []
+        for client in self.clients:
+            if init == "zero":  client.w = np.zeros([len(client.w), 1])
+            else:               client.w = np.random.rand(len(client.w), 1)
+            w_lst.append(client.w)
+        w = np.concatenate(w_lst)
         return w
 
     def _prepare_test_data(self):
@@ -459,15 +463,15 @@ class BCDCoordinator_fhe(BCDCoordinator_par):   # solo sobreescrible los "bloque
         super().__init__(clients, d, f_act, test_data, w_rolann)
         self.ctx = ctx          # TenSEAL FHE context
 
-    def _init_params(self, init):
+    def _init_params(self):
         # Lógica base
-        d_bar, _, z_dict = super()._init_params(init)
+        d_bar, Z, z_dict = super()._init_params()
 
         # Adaptamos a FHE: necesitamos listas planas
         d_bar = d_bar.flatten().tolist()
 
         # Adaptamos a FHE: Z necesita ser un CKKSVector
-        Z = sum(z_dict.values())
+        #Z = sum(z_dict.values())
         assert isinstance(Z, ts.CKKSVector) # Z, e_i, z_i son vectores CKKS
         
         return d_bar, Z, z_dict

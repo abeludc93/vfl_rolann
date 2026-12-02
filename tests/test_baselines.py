@@ -252,12 +252,12 @@ from sklearn.metrics import accuracy_score, roc_auc_score
 vfl_params = {
     'p': 2,                             # probado con otros 'p' -> min lr=0.001
     'lr': 0.2,
-    'max_iter': 100,                    # override lr_params (meter > )
+    'max_iter': 1000,                    # override lr_params (meter > )
     'method': 'gd',
     'taylor': False,
     'w_lr': w_lr,                       # ojo, aqui es un 2D ndarray y no una lista
     'test_data': (X_test.T, y_test),
-    'init': 'zero',
+    'init': 'zero',                     # init strategy
 }
 
 # Fit

@@ -186,7 +186,7 @@ class LRClient:
     
     def reset(self, hard=False):
         # Reset weights and auxiliary variables for a new `fit()` process
-        if hasattr(self, 'w'):
+        if hasattr(self, 'w_'):
             self.w_ = np.zeros_like(self.w_)
         if hasattr(self, 'H_'):
             del self.H_; del self.w_old_; del self.g_old_
@@ -239,12 +239,13 @@ class LRCoordinator:
             metric_fn   = root_mean_squared_error
 
         # [PRECOMPUTE]: inexistente, solo asignamos matrices de datos locales X_i e inicializamos pesos w_i
-        for client in self.clients: client.precompute()
+        for client in self.clients:
+            client.precompute() # ya pone w_ a 0s (init->zero por omision)
+            if init != 'zero':  client.w_ = np.random.rand(*client.w_.shape)
         
-        # [INIT PARAMS]
-        m = sum([len(c.w_) for c in self.clients])
-        w = np.zeros([m, 1])
-        Z = np.zeros_like(self.y, dtype=float) if init == 'zero' else np.random.rand(self.y.shape)
+        # [INIT PARAMS]: se puede incluir todo en un solo lazo sobre self.clients (TODO)
+        w = np.concatenate([c.w_ for c in self.clients])
+        Z = sum(c.get_net_input() for c in self.clients)
         lam = self.clients[0].lam   # Para la pérdida correspondiente a la reg. L2 - asumimos igual en todos los clientes
 
         # [LOOP]
