@@ -148,23 +148,27 @@ def compute_roc_auc(df, X, y, f_act, name):
     df[name] = [roc_auc_score(y, decision_function(X, w, f_act)) for w in df.w_i]
     return df
 
+def check_lipschitz(X, lam, clf=True):
+    n = len(X_train)
+    X_ones = np.column_stack((np.ones(n), X))
+    sigma_sq = np.linalg.norm(X_ones, ord=2) ** 2
+    c = .25 if clf else 1
+    L = (c * sigma_sq + lam) / n
+    return L
+
 #%% (1a) - Split balanceado - BCD ROLANN
 # BCD params
 bcd_grid  = {
-    #'p': [2, 4, 8, 12],                    # split
-    'p': [2, 4],
-    #'mode_bcd': ['sequential', 'parallel'], # modes
-    'mode_bcd': ['sequential'],
+    'p': [2, 4, 8, 12],                     # split
+    'mode_bcd': ['sequential', 'parallel'], # modes
     'lr': [1],                              # learning rate
     'tol': [0],                             # tol diff_Z
     'max_iter': [1000],                     
     'heur': [True]                          # parallel heuristic
 }
 rolann_grid = {
-    #'f_act': ['logs', 'tanhip'],
-    #'lam': [.001, .1, 1, 100]
-    'f_act': ['logs'],
-    'lam': [.001, ]
+    'f_act': ['logs', 'tanhip'],
+    'lam': [.001, .1, 1, 100],
 }
 
 # Lanzamos experimento
@@ -189,20 +193,27 @@ df_bcd = pd.concat(dfs)
 #%% (1b) - Split balanceado - VFL LR
 from sklearn.linear_model import LogisticRegression
 
+lam_lr  = [.0001, 0.01, 1, 100]
+lr_bfgs = [.5, 1]                   # learning rates bfgs: medio paso y paso quasi-Newton entero
+lr_gd   = [float(np.round(f/check_lipschitz(X_train, max(lam_lr), clf=True), decimals=2))
+           for f in lr_bfgs]        # learning rates gd: inversa cte Lipschitz
+
 vfl_grid = {
-    'p': [2, 4],
-    'lr': [.1],
-    'method': ['gd'],
-    'taylor': [False],
-    }
-lr_grid = {
-    'lam': [.001],
-    'tol': [0],
-    'max_iter': [1000],
+    'p':        [2, 4, 8, 12],      # split
+    'taylor':   [False],            # only if fhe is involved
 }
+lr_grid = {
+    'lam':      lam_lr,             # l2 reg
+    'tol':      [0],
+    'max_iter': [1000],             # same as BCD
+}
+lrvfl_grid_gd   = lr_grid | vfl_grid | {'lr': lr_gd, 'method': ['gd']}
+lrvfl_grid_bfgs = lr_grid | vfl_grid | {'lr': lr_bfgs, 'method': ['bfgs']}
 
 # Lanzamos experimento
-exps_lr = run_grid_search_lr(X_train, y_train, X_val, y_val, lr_grid|vfl_grid, mode='auto')   
+exps_lr  = run_grid_search_lr(X_train, y_train, X_val, y_val, lrvfl_grid_gd, mode='auto')
+exps__lr = run_grid_search_lr(X_train, y_train, X_val, y_val, lrvfl_grid_bfgs, mode='auto')   
+exps_lr.extend(exps__lr)
 
 # Unimos dataframes con resultados extra
 dfs = []
@@ -219,7 +230,7 @@ for mdl, vfl_mdl in exps_lr:
                                                     'score_train':  'acc_train',
                                                     'score_test':   'acc_val'})
     dfs.append(extra)
-df_lr = pd.concat(dfs)
+df_lr = pd.concat(dfs).assign(time_setup=0)
 
 
 #%% (1c) - Split balanceado - FedTree
@@ -230,15 +241,12 @@ from sklearn.metrics import roc_auc_score, accuracy_score
 
 ft_params = {'mode': 'vertical', 'partition_mode': 'vertical', 'privacy_tech': 'none', 'seed': SEED, 'verbose': 0}
 ft_grid = {
-    'n_parties': [2, 4],
-    #'max_depth': [3, 6],
-    #'n_trees':  [50, 100],
-    #'learning_rate': [.05, .1],
-    'max_depth': [3,],
-    'n_trees':  [10],
-    'learning_rate': [.1],
-    'max_num_bin': [32],
-    'lambda_ft': [1],
+    'n_parties':        [2, 4, 8, 12],      # split
+    'max_depth':        [3, 6],
+    'n_trees':          [50, 100],
+    'learning_rate':    [.05, .1],
+    'max_num_bin':      [32],
+    'lambda_ft':        [1],                # l2 reg
 }
 dfs = []
 for params in tqdm(ParameterGrid(ft_grid), desc='FedTree'):
@@ -265,7 +273,7 @@ from sklearn.metrics import roc_auc_score, accuracy_score, log_loss
 nn_params = {'shuffle':True, 'device':'cpu', 'verbose':False, 'random_state':SEED, 'snapshot_frequency':1}
 nn_grid = {
     # Arquitectura
-    'n_parties':            [2, 4],                 # int
+    'n_parties':            [2, 4, 8 ,12],          # split (int)
     #'hidden_dims_clients'|'hidden_dims_server'     # capas ocultas
     'activation':           ['relu'],               # 'relu'|'tanh'|'gelu'
 
@@ -280,13 +288,12 @@ nn_grid = {
     'min_delta':            [0],                    # float (if ↑ True)
 
     # Optimizador       
-    #'learning_rate':        [.001, .003],           # float
-    'learning_rate':        [.001],
+    'learning_rate':        [.001, .003],           # float
+
     'optimizer':            ['adamw'],              # 'sgd'|'adam'|'adamw'
     'momentum':             [0.0],                  # float
     'weight_decay':         [1e-4],                 # float
-    #'dropout':              [0, .2],                # float (0<=dropout<1)
-    'dropout':              [0]
+    'dropout':              [0, .2],                # float (0<=dropout<1)
 }
 nn_grids = [ # emparejamos cada red para no mezclar/cruzar arquitecturas diferentes
     nn_grid | {"hidden_dims_clients": [(16,)],      "hidden_dims_server": [(32,)]  },
@@ -314,10 +321,7 @@ df_nn = pd.concat(dfs)
 #%%  Guardamos resultados
 import pandas as pd
 
-df_lm = pd.concat([             # linear models
-    df_bcd.rename(columns={'diff_w_rolann':'diff_w_optim'}),
-    df_lr.rename(columns={'diff_w_lr':'diff_w_optim'}).assign(time_setup=0)
-])
+df_lm = pd.concat([df_bcd, df_lr]) # linear models
 ruta_fichero = Path.cwd() / f"credit_{SEED}.pkl"
 pd.to_pickle({"lm": df_lm, "fedtree": df_ft, "splitnn": df_nn}, ruta_fichero)
 
