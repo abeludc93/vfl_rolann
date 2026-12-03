@@ -16,7 +16,7 @@ Ej: EPSILON = 0.05 -> logsig (0.05, 0.95) | tanhip (-0.95, 0.95)
 # Standard libraries
 from sys import float_info as sys_flt
 # Third-party libraries
-from numpy import log, exp, ones, divide, ndarray, clip, where
+from numpy import log, exp, ones, divide, ndarray, clip, where, tanh
 
 EPSILON = .05               # label mapping margins
 FLT_EPS = sys_flt.epsilon   # system float min value
@@ -46,7 +46,8 @@ def der_linear(x):
 # HYPERBOLIC TANGENT activation function:
 #   f(x) range (-1, 1) → need to clamp inverse
 def tanhip(x):
-    return (exp(x) - exp(-x)) / (exp(x) + exp(-x))
+    return tanh(x)
+    #return (exp(x) - exp(-x)) / (exp(x) + exp(-x))
 def _inv_tanhip(x):
     return 0.5 * log((1 + x) / (1 - x))
 def inv_tanhip(x):
