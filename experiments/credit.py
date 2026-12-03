@@ -168,7 +168,7 @@ rolann_grid = {
 }
 
 # Lanzamos experimento
-exps = run_grid_search(X_train, y_train, X_test, y_test, rolann_grid|bcd_grid, mode='binary')
+exps = run_grid_search(X_train, y_train, X_val, y_val, rolann_grid|bcd_grid, mode='binary')
 
 # Unimos dataframes de cada prueba con resultados extra
 dfs = []
@@ -179,7 +179,10 @@ for mdl, vfl_mdl in exps:
     extra   = compute_roc_auc(extra, X_train, y_train, f_act, 'auc_train')
     extra   = compute_roc_auc(extra, X_val, y_val, f_act, 'auc_val') 
     extra   = compute_roc_auc(extra, X_test, y_test, f_act, 'auc_test')
-    dfs.append(extra.assign(lam=lam))
+    extra   = extra.assign(lam=lam).rename(columns={'diff_w_rolann':    'diff_w_optim',
+                                                    'score_train':      'acc_train',
+                                                    'score_test':       'acc_val'})
+    dfs.append(extra)
 df_bcd = pd.concat(dfs)
 
 
@@ -199,7 +202,7 @@ lr_grid = {
 }
 
 # Lanzamos experimento
-exps_lr = run_grid_search_lr(X_train, y_train, X_test, y_test, lr_grid|vfl_grid, mode='auto')   
+exps_lr = run_grid_search_lr(X_train, y_train, X_val, y_val, lr_grid|vfl_grid, mode='auto')   
 
 # Unimos dataframes con resultados extra
 dfs = []
@@ -212,7 +215,10 @@ for mdl, vfl_mdl in exps_lr:
     extra   = compute_roc_auc(extra, X_train, y_train, f_act, 'auc_train')
     extra   = compute_roc_auc(extra, X_val, y_val, f_act, 'auc_val') 
     extra   = compute_roc_auc(extra, X_test, y_test, f_act, 'auc_test')
-    dfs.append(extra.assign(lam=lam))
+    extra   = extra.assign(lam=lam).rename(columns={'diff_w_lr':    'diff_w_optim',
+                                                    'score_train':  'acc_train',
+                                                    'score_test':   'acc_val'})
+    dfs.append(extra)
 df_lr = pd.concat(dfs)
 
 
@@ -220,6 +226,7 @@ df_lr = pd.concat(dfs)
 from tqdm import tqdm
 from sklearn.model_selection import ParameterGrid
 from fedtree import FLClassifier
+from sklearn.metrics import roc_auc_score, accuracy_score
 
 ft_params = {'mode': 'vertical', 'partition_mode': 'vertical', 'privacy_tech': 'none', 'seed': SEED, 'verbose': 0}
 ft_grid = {
@@ -238,8 +245,13 @@ for params in tqdm(ParameterGrid(ft_grid), desc='FedTree'):
     ft_mdl = FLClassifier(**ft_params)
     ft_mdl.set_params(**params)
     ft_mdl.fit(X_train, y_train)
-    df = ft_mdl.get_results(train_Xy=(X_train, y_train), test_Xy=(X_test, y_test), name='ft_bal')
+    df = ft_mdl.get_results(train_Xy=(X_train, y_train), test_Xy=(X_val, y_val), name='ft_bal')
     df = df.assign(**params)
+    df = df.rename(columns={'acc_test': 'acc_val', 'auc_test': 'auc_val', 'lambda_ft': 'lam',
+                            'learning_rate': 'lr', 'n_parties': 'p'})
+    auctest = ft_mdl.get_scores((X_test, y_test), roc_auc_score, proba=True, name='auc_test')
+    acctest = ft_mdl.get_scores((X_test, y_test), accuracy_score, proba=False, name='acc_test')
+    df = df.join(auctest).join(acctest)
     dfs.append(df)
 df_ft = pd.concat(dfs)
 
@@ -248,6 +260,7 @@ df_ft = pd.concat(dfs)
 from tqdm import tqdm
 from sklearn.model_selection import ParameterGrid
 from splitnn import SplitNNClassifier
+from sklearn.metrics import roc_auc_score, accuracy_score, log_loss
 
 nn_params = {'shuffle':True, 'device':'cpu', 'verbose':False, 'random_state':SEED, 'snapshot_frequency':1}
 nn_grid = {
@@ -286,9 +299,15 @@ for params in tqdm(ParameterGrid(nn_grids), desc='SplitNN'):
     nn_mdl.set_params(**params)
     nn_mdl.fit(X_train, y_train)
     batch = nn_mdl.batch_history_.set_index('iter').sort_index()
-    df = nn_mdl.get_results(train_Xy=(X_train, y_train), test_Xy=(X_test, y_test), name='nn_bal')
+    df = nn_mdl.get_results(train_Xy=(X_train, y_train), test_Xy=(X_val, y_val), name='nn_bal')
     df = df.assign(**params|{k:str(v) for k,v in params.items() if k.startswith('hidden')}) # hidden_* como strings
     df = df.assign(hidden_dims=df.hidden_dims_clients + "/" + df.hidden_dims_server)        # arq. global en un campo
+    df = df.rename(columns={'acc_test':'acc_val','auc_test':'auc_val','logloss_test':'logloss_val',
+                            'learning_rate':'lr','n_parties':'p', 'optimizer':'method'})
+    auctest = nn_mdl.get_scores((X_test, y_test), roc_auc_score, proba=True, name='auc_test')
+    logtest = nn_mdl.get_scores((X_test, y_test), log_loss, proba=True, name='log_test')
+    acctest = nn_mdl.get_scores((X_test, y_test), accuracy_score, proba=False, name='acc_test')
+    df = df.join(auctest).join(logtest).join(acctest)
     dfs.append(df)
 df_nn = pd.concat(dfs)
 
@@ -303,3 +322,24 @@ ruta_fichero = Path.cwd() / f"credit_{SEED}.pkl"
 pd.to_pickle({"lm": df_lm, "fedtree": df_ft, "splitnn": df_nn}, ruta_fichero)
 
 #%% ===================================================================================
+"""
+INFO Y TODOs:
++ En esta 1era versión, se guarda extensivamente la evolución de las métricas para todos
+  los modelos en sus diferentes DataFrames. Una versión más ligera y normativa haría:
+  
+  1. Los "gridsearch" para afinar los hiperparams usando (X_val/y_val) y una métrica objetivo (auc).
+  2. No necesitaría guardar los resultados intermedios ni su evolución, solo devolver los mejores params.
+  3. Se tendría que normalizar de nuevo el conj. de datos (TRAIN|VAL), entrenar el mejor modelo de cada
+     baseline sobre él y evaluar sobre TEST, guardando ahora sí la evolución de su comportamiento.
+
+En los modelos que implementen la interfaz de sklearn.base.Estimator esto se puede hacer fácilmente
+creando una pipeline:
+    (StandarScaler|>Estimator|>GridSearchCV(cv=PredefinedSplit, refit=True, scoring='auc'))
+
+En una futura versión (credit2.py) se hará de esta manera. Tal y como está ahora tarda más pero
+también se guardan más cantidad de resultados intermedios, que son buenos para una primera exploración
+de resultados. La idea es así hacer un gridsearch, obtener mejor modelo y guardar solo un dataframe
+con la evolución de resultados para cada mejor modelo de cada baseline.
+
+Lo único "irregular" de este script es que no se re-entrena y normaliza de nuevo el dataset (TRAIN|VAL).
+"""

@@ -488,6 +488,21 @@ class SplitNN(BaseEstimator):
                                    comm_cost=lambda x:  x.iter.map(batch.comm_cost.cumsum())))
         return metrics_history.assign(name=name) if name else metrics_history
 
+    def get_scores(self, Xy, scorer, proba=True, name=None):
+        # Returns series with the evolution of the given `scorer` metrics
+        if self.snapshot_frequency == 0:
+            raise AttributeError("No evolution results are possible w/ nil `snapshot_frequency`!")
+        if not self.weight_snapshots_:
+            raise ValueError("Empty weight dictionary. Train the model first!")
+        iter = sorted(self.weight_snapshots_)
+        X, y = Xy
+        scores = []
+        for i in iter:
+            prob = self.predict_proba_at(X, iter=i)
+            pred = self.classes_[prob.argmax(axis=1)] if not proba else prob[:, 1]
+            scores.append(scorer(y, pred))
+        return pd.Series(scores, name=name)
+
 class SplitNNClassifier(ClassifierMixin, SplitNN):
     """Wrapper for classification. Explicit init params for sklearn support."""
     def __init__(

@@ -469,6 +469,14 @@ class FLClassifier(fedtreeClassifierBase, FLModel):
         
         return df_results
 
+    # Abel: aux fn.
+    def get_scores(self, Xy, scorer, proba=True, name=None):
+        X, y    = Xy
+        proba_hist  = self.predict_history(X)
+        pred_hist   = self.classes_[(proba_hist > .5).astype(int)] if not proba else proba_hist
+        scores      = [scorer(y, pred) for pred in pred_hist]
+        return pd.Series(scores, name=name)
+
 
 # Abel: mixins should be on the left for proper MRO
 class FLRegressor(fedtreeRegressorBase, FLModel):
