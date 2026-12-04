@@ -1,3 +1,12 @@
+"""
+#!/usr/bin/env python3
+experiments/credit.py
+~~~~~~~~~~~~~~~~~~~~~~~~
+Experiment with the UCI ML - Default Credit Dataset.
++ Samples:  30000
++ Features: 23
++ Task:     binary classification
+"""
 #%% [SYSPATH]
 from pathlib import Path
 import sys
@@ -13,6 +22,7 @@ SEED = 1
 ruta_fichero = Path.cwd() / f"credit_{SEED}.pkl"
 df_mdls = pd.read_pickle(ruta_fichero)
 df_lm, df_ft, df_nn = df_mdls['lm'], df_mdls['fedtree'], df_mdls['splitnn']
+df_bcd, df_lr = df_lm.query('name == "bcd_bal"'), df_lm.query('name == "lr_bal"')
 
 #%% [EXPLORACION RESULTADOS]
 from plotters import plot_sns, plot_weights_comparison
@@ -26,7 +36,29 @@ sns_params = {
     'palette': 'bright',
 }
 
-#%% [1. EVOLUCION METRICAS]
+#%% [1. MEJOR MODELO POR FAMILIA]
+
+#df_bcd.groupby()
+
+
+#%% [2. EVOLUCION METRICAS]
+
+plot_sns(df_bcd.query('p == 12 and mode == "sequential" and iter < 20'),
+         plot_log=False,
+         title=f"p=, mode='sequential'",
+         **sns_params|{'y': 'auc_test', 'hue': 'f_act', 'size': 'lam'})
+
+
+#%% Evolución comparando f_act y l2reg
+for p_iter in [2,4,8,12]:
+    plot_sns(df_bcd.query('p == @p_iter and mode == "sequential" and iter < 100'),
+             plot_log=True,
+             title=f"p={p_iter}, mode='sequential'",
+             **sns_params|{'y': 'diff_w', 'hue': 'f_act', 'size': 'lam'})
+
+
+
+#%%
 plot_sns(df_bcd.query("iter<40"), plot_log=True, **sns_params|{'y': 'diff_w', 'hue':'mode', 'style':'lr'})
 plot_sns(df_all, plot_log=False, **sns_params|{'y': 'auc_train', 'hue': 'name', 'style': 'lr'})
 plot_sns(df_all, plot_log=True, **sns_params|{'y': 'diff_w', 'hue': 'name', 'style': 'lr'})

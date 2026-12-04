@@ -18,6 +18,8 @@ venv/
 datasets/
 cache/
 docs/
+*.log
+*.pkl
 results/
 # Misc
 *.so
