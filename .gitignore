@@ -11,9 +11,7 @@ __pycache__/
 .venv/
 env/
 venv/
-# Carpetas de datasets, cache, documentación y resultados
-datasets/
-cache/
+# Carpetas de datasets, documentación y resultados (sin excels)
 docs/
-results/
-experiments/
+results/**/*.xlsx
+datasets/**/*.xlsx
