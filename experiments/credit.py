@@ -22,10 +22,10 @@ sys.path.insert(0, str(p))
 # cmd parser 
 parser = argparse.ArgumentParser()
 parser.add_argument("--seed", type=int, default=1)
-parser.add_argument("--cols", type=int, default=0)
+parser.add_argument("--rnd_cols", type=int, default=0)
 args = parser.parse_args([] if "ipykernel" in sys.modules else None)
 SEED = args.seed
-COLS = bool(args.cols)
+COLS = bool(args.rnd_cols)
 print(f"SEED: {SEED} | COLS: {COLS}")
 
 # %% [1. DATASET]
