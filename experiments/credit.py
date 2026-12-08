@@ -21,9 +21,12 @@ sys.path.insert(0, str(p))
 
 # cmd parser 
 parser = argparse.ArgumentParser()
-parser.add_argument("--seed", type=int, default=1)
+parser.add_argument("--seed", type=int,  default=1)
+parser.add_argument("--cols", type=bool, default=False)
 args = parser.parse_args([] if "ipykernel" in sys.modules else None)
 SEED = args.seed
+COLS = args.cols
+print(f"SEED: {SEED} | COLS: {COLS}")
 
 # %% [1. DATASET]
 from ucimlrepo import fetch_ucirepo
@@ -83,6 +86,11 @@ X['MARRIAGE'] = X['MARRIAGE'].replace({0: 3})               # Agrupamos el 0 en 
 
 X_cat_demo = pd.get_dummies(X[cat_demo_cols], columns=cat_demo_cols, dtype=int)
 X_final = pd.concat([X[pay_cols + num_demo_cols], X_cat_demo], axis=1)
+
+# Info cols
+np.random.seed(SEED)
+if COLS:    X_final = X_final[np.random.permutation(X_final.columns)]
+print("Cols: ", [f"{i+1}: {col}" for i,col in enumerate(X_final.columns)])
 
 # División datos: 70-30 train-(val,test)
 Xtrain, Xvaltest, ytrain, yvaltest = \
