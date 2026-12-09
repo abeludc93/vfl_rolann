@@ -354,4 +354,9 @@ de resultados. La idea es así hacer un gridsearch, obtener mejor modelo y guard
 con la evolución de resultados para cada mejor modelo de cada baseline.
 
 Lo único "irregular" de este script es que no se re-entrena y normaliza de nuevo el dataset (TRAIN|VAL).
+
+TODO:
+SplitNN -> 'method': 'mode'
+
+
 """
