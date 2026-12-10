@@ -123,7 +123,8 @@ def check_lipschitz(X, lam, clf=True):
 #%% (1a) - Split balanceado - BCD ROLANN
 # BCD params
 bcd_grid  = {
-    'p': [2, 4, 8, 12],                     # split
+    #'p': [2, 4, 8, 12],                     # split
+    'p': [2],
     'mode_bcd': ['sequential', 'parallel'], # modes
     'lr': [1],                              # learning rate
     'tol': [0],                             # tol diff_Z
@@ -131,8 +132,10 @@ bcd_grid  = {
     'heur': [True]                          # parallel heuristic
 }
 rolann_grid = {
-    'f_act': ['logs', 'tanhip'],
-    'lam': [.001, .1, 1, 100],
+    'f_act': ['logs',],
+    'lam': [.001,],
+    #'f_act': ['logs', 'tanhip'],
+    #'lam': [.001, .1, 1, 100],
 }
 
 # Lanzamos experimento
@@ -140,7 +143,7 @@ exps = run_grid_search(X_train, y_train, X_val, y_val, rolann_grid|bcd_grid, mod
 
 # Unimos dataframes de cada prueba con resultados extra
 dfs = []
-for mdl, vfl_mdl in exps:
+for mdl, vfl_mdl in tqdm(exps):
     w_optim, f_act, lam = mdl[0].w_, mdl[0].f_act, mdl[0].lam
     df      = vfl_mdl[0].get_results(name='bcd_bal')
     extra   = compute_extra_results(df, w_optim=w_optim, X=X_train, y=y_train, lam=lam, f_act=f_act)
@@ -153,6 +156,13 @@ for mdl, vfl_mdl in exps:
     dfs.append(extra)
 df_bcd = pd.concat(dfs)
 
+
+#%% [ANALISIS]
+from plotters import plot_sns, plot_weights_comparison, SNS_PARAMS
+plot_sns(df_bcd, plot_log=True, **SNS_PARAMS|{'y': 'diff_Z', 'hue':'mode', 'size': None, 'style':None})
+plot_sns(df_bcd.query("iter < 100"), plot_log=True, **SNS_PARAMS|{'y': 'diff_w_optim', 'hue':'mode', 'size': None, 'style':None})
+plot_weights_comparison(w_optim, df_bcd.query("mode=='parallel'").w_i.iloc[-1], 'CENT', 'PARALLEL', 'ROLANN')
+plot_weights_comparison(w_optim, df_bcd.query("mode=='sequential'").w_i.iloc[-1], 'CENT', 'SEQUENTIAL', 'ROLANN')
 
 #%% (1b) - Split balanceado - VFL LR
 from sklearn.linear_model import LogisticRegression
@@ -195,7 +205,6 @@ for mdl, vfl_mdl in exps_lr:
                                                     'score_test':   'acc_val'})
     dfs.append(extra)
 df_lr = pd.concat(dfs).assign(time_setup=0)
-
 
 #%% (1c) - Split balanceado - FedTree
 from tqdm import tqdm
