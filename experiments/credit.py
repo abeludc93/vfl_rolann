@@ -262,7 +262,7 @@ for params in tqdm(ParameterGrid(ft_grid), desc='FedTree'):
     ft_mdl.set_params(**params)
     ft_mdl.fit(X_train, y_train)
     df = ft_mdl.get_results(train_Xy=(X_train, y_train), test_Xy=(X_val, y_val), name='ft_bal')
-    df = df.assign(**params)
+    df = df.assign(**params).assign(mode='gbdt')
     df = df.rename(columns={'acc_test': 'acc_val', 'auc_test': 'auc_val', 'lambda_ft': 'lam',
                             'learning_rate': 'lr', 'n_parties': 'p'})
     auctest = ft_mdl.get_scores((X_test, y_test), roc_auc_score, proba=True, name='auc_test')
@@ -278,7 +278,7 @@ from sklearn.model_selection import ParameterGrid
 from splitnn import SplitNNClassifier
 from sklearn.metrics import roc_auc_score, accuracy_score, log_loss
 
-nn_params = {'shuffle':True, 'device':'cpu', 'verbose':False, 'random_state':SEED, 'snapshot_frequency':1}
+nn_params = {'shuffle':True, 'device':'cpu', 'verbose':False, 'random_state':SEED, 'snapshot_frequency':3}
 nn_grid = {
     # Arquitectura
     'n_parties':            [2, 4, 8 ,12],          # split (int)
@@ -318,7 +318,7 @@ for params in tqdm(ParameterGrid(nn_grids), desc='SplitNN'):
     df = df.assign(**params|{k:str(v) for k,v in params.items() if k.startswith('hidden')}) # hidden_* como strings
     df = df.assign(hidden_dims=df.hidden_dims_clients + "/" + df.hidden_dims_server)        # arq. global en un campo
     df = df.rename(columns={'acc_test':'acc_val','auc_test':'auc_val','logloss_test':'logloss_val',
-                            'learning_rate':'lr','n_parties':'p', 'optimizer':'method'})
+                            'learning_rate':'lr','n_parties':'p', 'optimizer':'mode'})
     auctest = nn_mdl.get_scores((X_test, y_test), roc_auc_score, proba=True, name='auc_test')
     logtest = nn_mdl.get_scores((X_test, y_test), log_loss, proba=True, name='log_test')
     acctest = nn_mdl.get_scores((X_test, y_test), accuracy_score, proba=False, name='acc_test')
@@ -354,9 +354,4 @@ de resultados. La idea es así hacer un gridsearch, obtener mejor modelo y guard
 con la evolución de resultados para cada mejor modelo de cada baseline.
 
 Lo único "irregular" de este script es que no se re-entrena y normaliza de nuevo el dataset (TRAIN|VAL).
-
-TODO:
-SplitNN -> 'method': 'mode'
-
-
 """
