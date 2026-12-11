@@ -348,7 +348,7 @@ En los modelos que implementen la interfaz de sklearn.base.Estimator esto se pue
 creando una pipeline:
     (StandarScaler|>Estimator|>GridSearchCV(cv=PredefinedSplit, refit=True, scoring='auc'))
 
-En una futura versión (credit2.py) se hará de esta manera. Tal y como está ahora tarda más pero
+En una futura versión se hará de esta manera. Tal y como está ahora tarda más pero
 también se guardan más cantidad de resultados intermedios, que son buenos para una primera exploración
 de resultados. La idea es así hacer un gridsearch, obtener mejor modelo y guardar solo un dataframe
 con la evolución de resultados para cada mejor modelo de cada baseline.
