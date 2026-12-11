@@ -129,8 +129,13 @@ class SplitNN(BaseEstimator):
             raise ValueError(f"X has {len(X)} rows but y has {len(y)} values.")
         if self.task not in ("classification", "regression"):
             raise ValueError("task must be 'classification' or 'regression'.")
-        if not 1 <= self.n_parties <= X.shape[1]:
+        if isinstance(self.n_parties, int) and not 1 <= self.n_parties <= X.shape[1]:
             raise ValueError("n_parties must be an integer between 1 and X.shape[1].")
+        if isinstance(self.n_parties, (list, tuple)):
+            if any(not isinstance(n, int) or n <= 0 for n in self.n_parties):
+                raise ValueError("n_parties must contain positive integers.")
+            if sum(self.n_parties) != X.shape[1]:
+                raise ValueError("an iterable `n_parties` must sum all X.shape[1] features.")
         if self.epochs < 1 or self.batch_size < 1:
             raise ValueError("epochs and batch_size must be positive integers.")
         if self.learning_rate <= 0 or self.weight_decay < 0 or self.momentum < 0:
@@ -159,6 +164,21 @@ class SplitNN(BaseEstimator):
                             for k, v in self.server_model_.state_dict().items()}
             }
 
+    def _build_feature_slices(self, n_features, n_parties):
+        if isinstance(n_parties, int):
+            sizes       = [n_features // n_parties] * n_parties # feature list w/ equal length
+            sizes[-1]  += n_features % n_parties                # last item gets the remainder
+        elif isinstance(n_parties, (list, tuple)):
+            sizes = list(n_parties)
+        else:
+            raise TypeError("n_parties must be an integer or a list/tuple.")
+        
+        starts = np.cumsum([0] + sizes[:-1])
+        stops  = np.cumsum(sizes)
+        slices = [slice(a, b) for a, b in zip(starts, stops)]
+
+        return slices
+
     def fit(self, X: np.ndarray, y: np.ndarray) -> Self:
         # Fit VFL-splitNN for the given (X, y) dataset
         
@@ -168,11 +188,12 @@ class SplitNN(BaseEstimator):
         server_dims = _validate_hidden_dims(self.hidden_dims_server, "hidden_dims_server", allow_empty=True)
 
         # [VFL: m_i features, desired output encoding]
-        self.n_features_in_ = X.shape[1]
-        stride = X.shape[1] // self.n_parties
-        starts = [i * stride for i in range(self.n_parties - 1)] + [(self.n_parties - 1) * stride]
-        stops  = [(i + 1) * stride for i in range(self.n_parties - 1)] + [X.shape[1]]
-        self.feature_slices_ = [slice(a, b) for a, b in zip(starts, stops)]
+        self.n_features_in_  = X.shape[1]
+        self.feature_slices_ = self._build_feature_slices(self.n_features_in_, self.n_parties)
+        self.n_parties_      = len(self.feature_slices_)
+        if self.verbose:
+            print(f"[Feature partition]: no. features ({self.n_features_in_}), no. clients: ({self.n_parties_})")
+            print(*[f"client {i+1}: cols ({sl.start} - {sl.stop})" for i, sl in enumerate(self.feature_slices_)], sep="\n")
         self.classes_        = None
         if self.task == "classification":
             # Binary classif: no.classes and encoding
@@ -198,7 +219,7 @@ class SplitNN(BaseEstimator):
                                              for sl in self.feature_slices_]).to(self.device_)
         if self.task == "classification":   out_dim = len(self.classes_)
         else:                               out_dim = 1
-        self.server_model_  = self._make_mlp(self.n_parties * client_dims[-1], server_dims, out_dim).to(self.device_)
+        self.server_model_  = self._make_mlp(self.n_parties_ * client_dims[-1], server_dims, out_dim).to(self.device_)
         optimizer           = self._make_optimizer()
 
         # [Training & validation sets (early stop) → torch tensors]
@@ -264,7 +285,7 @@ class SplitNN(BaseEstimator):
                 loss_sum     += float(loss.item()) * batch_n
                 self.n_iter_ += 1
                 step_elapsed  = time.perf_counter() - step_start
-                rep_values    =  batch_n * self.n_parties * client_dims[-1]
+                rep_values    =  batch_n * self.n_parties_ * client_dims[-1]
                 backward_bytes = forward_bytes = rep_values * np.dtype(np.float32).itemsize
                 # Update batch record history
                 batch_records.append({
