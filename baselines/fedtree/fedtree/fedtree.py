@@ -107,8 +107,12 @@ class FLModel(fedtreeBase):
         fit = self._sparse_fit
 
         # Abel: fit time, extra params
+        feat_indices, feat_counts = None, None
+        if self.mode == "vertical" and self.partition_mode == "vertical":
+            # new VFL split logic - Abel
+            feat_indices, feat_counts = self._build_feature_slices(X.shape[1], self.n_parties)
         t_ini = perf_counter()
-        fit(X, y, groups=groups)
+        fit(X, y, groups=groups, feature_indices=feat_indices, feature_counts=feat_counts)
         self.fit_time_ = perf_counter() - t_ini
         self.n_samples_, self.n_features_ = X.shape
 
@@ -123,7 +127,7 @@ class FLModel(fedtreeBase):
             in_groups = groups.ctypes.data_as(POINTER(c_int32))
         return in_groups, num_groups
 
-    def _sparse_fit(self, X, y, groups=None):
+    def _sparse_fit(self, X, y, groups=None, feature_indices=None, feature_counts=None):    # added extra default params for VFL split logic - Abel
         X.data = np.asarray(X.data, dtype=np.float32, order='C')
         X.sort_indices()
         data = X.data.ctypes.data_as(POINTER(c_float))
@@ -137,13 +141,18 @@ class FLModel(fedtreeBase):
         n_class[0] = self.num_class
         tree_per_iter_ptr = (c_int * 1)()
         self.model = (c_long * 1)()
+
+        # Abel - send extra feature args if available
+        if feature_indices is not None: feature_indices = feature_indices.ctypes.data_as(POINTER(c_int32))
+        if feature_counts is not None:  feature_counts  = feature_counts.ctypes.data_as(POINTER(c_int32))
         fedtree.fit(self.n_parties, self.partition, c_float(self.alpha), self.n_hori, self.n_verti, self.mode.encode('utf-8'),
                     self.partition_mode.encode('utf-8'), self.privacy_tech.encode('utf-8'), self.propose_split.encode('utf-8'), self.merge_histogram.encode('utf-8'), c_float(self.variance), c_float(self.privacy_budget),
                     self.max_depth, self.n_trees, c_float(self.min_child_weight), c_float(self.lambda_ft), c_float(self.gamma), c_float(self.column_sampling_rate),
                     self.verbose, self.bagging, self.n_parallel_trees, c_float(self.learning_rate), self.objective.encode('utf-8'), n_class, self.n_device, self.max_num_bin,
                     self.seed, c_float(self.ins_bagging_fraction), self.reorder_label, c_float(self.constant_h),
                     X.shape[0], data, indptr, indices, label, self.tree_method, byref(self.model), tree_per_iter_ptr, group_label,
-                    in_groups, num_groups)
+                    in_groups, num_groups, feature_indices, feature_counts)
+        
         self.num_class = n_class[0]
         self.tree_per_iter = tree_per_iter_ptr[0]
         self.group_label = [group_label[idx] for idx in range(len(set(y)))]
@@ -387,6 +396,41 @@ class FLModel(fedtreeBase):
         comm_bytes_tree = gh_bytes_per_tree + hist_bytes_per_node * nodes_per_tree
         results = pd.Series(comm_bytes_tree, index=range(self.n_trees)).cumsum()
         return results
+
+    def _build_feature_slices(self, n_features, n_parties):
+        if isinstance(n_parties, int):
+            if not 1 <= n_parties <= n_features:
+                raise ValueError("n_parties must be an integer between 1 and no. features.")
+            q, r = divmod(n_features, n_parties)
+            feature_sizes = [q] * n_parties         # feature list w/ equal length
+            feature_sizes[-1] += r                  # last item gets the remainder
+        elif isinstance(n_parties, (list, tuple)):
+            if any(not isinstance(n, int) or n <= 0 for n in n_parties):
+                raise ValueError("iterable `n_parties` must contain positive integers.")
+            if sum(n_parties) != n_features:
+                raise ValueError("iterable `n_parties` must sum all given features.")
+            feature_sizes = list(self.n_parties)
+        else:
+            raise TypeError("n_parties must be an integer or a list/tuple.")
+    
+        # Build feature idx for each client
+        feature_partitions = []
+        start = 0
+        for size in feature_sizes:
+            stop = start + size
+            feature_partitions.append(np.arange(start, stop, dtype=np.int32))
+            start = stop
+
+        # Build contiguous np arrays for later ctypes conversion
+        feature_counts = np.asarray(feature_sizes, dtype=np.int32)
+        feature_counts = np.ascontiguousarray(feature_counts, dtype=np.int32)        
+        feature_indices = np.concatenate(feature_partitions).astype(np.int32)
+        feature_indices = np.ascontiguousarray(feature_indices, dtype=np.int32)
+
+        print(f"FedTree VFL split (p={n_parties}) (m={n_features}):")
+        print(*[f"client {i+1} [{cnt}]: {idx}" for i, cnt, idx in enumerate(zip(feature_counts, feature_indices))], sep="\n")
+
+        return  feature_indices, feature_counts
     
 
 # Abel: mixins should be on the left for proper MRO
