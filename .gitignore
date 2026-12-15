@@ -14,13 +14,13 @@ dist/
 .venv/
 env/
 venv/
-# Carpetas de datasets, cache, documentación y resultados
+# Carpetas de datasets, cache, documentación, binarios ...
 datasets/
 cache/
 docs/
+archive/
 *.log
 *.pkl
-results/
 # Misc
 *.so
 test/
