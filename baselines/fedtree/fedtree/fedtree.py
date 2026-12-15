@@ -15,7 +15,9 @@ from ctypes import *
 from os import path
 from sys import platform
 
-# Abel: duplicated imports
+# Abel: duplicated imports & extra imports
+from wurlitzer import pipes
+import re
 """
 from ctypes import *
 from os import path
@@ -107,15 +109,24 @@ class FLModel(fedtreeBase):
         fit = self._sparse_fit
 
         # Abel: fit time, extra params
+        capture_output = False
         feat_indices, feat_counts = None, None
         if self.mode == "vertical" and self.partition_mode == "vertical":
             # new VFL split logic - Abel
             feat_indices, feat_counts = self._build_feature_slices(X.shape[1], self.n_parties)
             self.n_parties_ = len(feat_counts)
+            # capture output for further time info - Abel
+            if self.verbose == 1: capture_output = True
         else:
             self.n_parties_ = self.n_parties
+        # Fit
         t_ini = perf_counter()
-        fit(X, y, groups=groups, feature_indices=feat_indices, feature_counts=feat_counts)
+        if capture_output:
+            with pipes() as (out, _):
+                fit(X, y, groups=groups, feature_indices=feat_indices, feature_counts=feat_counts)
+            self.log_ft_ = out.read()
+        else:    
+            fit(X, y, groups=groups, feature_indices=feat_indices, feature_counts=feat_counts)
         self.fit_time_ = perf_counter() - t_ini
         self.n_samples_, self.n_features_ = X.shape
 
@@ -256,7 +267,6 @@ class FLModel(fedtreeBase):
             self.predict_proba_ = predict_raw.reshape(X.shape[0], self.num_class)
         return self.predict_proba_
 
-
     def save_model(self, model_path):
         if self.model is None:
             print("Please train the model first or load model from file!")
@@ -370,24 +380,65 @@ class FLModel(fedtreeBase):
             print("mean test RMSE:%.6f+%.6f" %(statistics.mean(test_score_list), statistics.stdev(test_score_list)))
         return self.eval_res
 
+    # Abel: auxiliary time results
+    def _get_time_results(self):
+        check_is_fitted(self)
+        if not (self.mode == "vertical" and self.partition_mode== "vertical"):
+            time_values = self.fit_time_
+        else:
+            try:
+                time_dfs = self._parse_time_logs()
+                time_values = time_dfs['round'].elapsed.values  # could use also 'tree'
+            except:
+                time_values = self.fit_time_
+        return time_values
+
+    # Abel: parse time from std output
+    def _parse_time_logs(self):
+        check_is_fitted(self)
+        if self.verbose == 0:               raise ValueError("extra time info requires a verbose fedtree.")
+        if not hasattr(self, 'log_ft_'):    raise ValueError("no `log_ft` captured, check settings.")
+
+        # Time info patterns
+        pattern_level = (r"\(TIME_LEVEL\)\s+"
+                         r"round=(\d+)\s+tree=(\d+)\s+level=(\d+)\s+"
+                         r"time=([0-9.eE+-]+)\s+elapsed=([0-9.eE+-]+)")
+        pattern_tree  = (r"\(TIME_TREE\)\s+"
+                         r"round=(\d+)\s+tree=(\d+)\s+"
+                         r"time=([0-9.eE+-]+)\s+elapsed=([0-9.eE+-]+)")
+        pattern_round = (r"\(TIME_ROUND\)\s+"
+                         r"round=(\d+)\s+elapsed=([0-9.eE+-]+)")
+        
+        cols = [("round", int), ("tree", int), ("level", int), ("time", float), ("elapsed", float)]
+        map_levels = [(pattern_level, cols), (pattern_tree, cols[:2] + cols[3:]), (pattern_round, [cols[0]]+[cols[-1]])]
+        map_names  = ["level", "tree", "round"] 
+        dfs  = {}
+        for name, mapping in zip(map_names, map_levels):
+            pattern, cols = mapping
+            matches = re.findall(pattern, self.log_ft_)
+            df = pd.DataFrame(matches, columns=[c for c, _ in cols]).astype(dict(cols))
+            dfs[name] = df
+    
+        return dfs
+
     # Abel: auxiliary dataframe for results
     def _get_results(self, name=None):
         check_is_fitted(self)
         depth, ntrees = self.max_depth, self.n_trees
         round_ft = list(range(1, ntrees + 1))
         iters_ft = np.arange(start=depth, stop=depth * ntrees + depth, step=depth) # D, D * T + D, D
-        time_ft  = self.fit_time_
+        time_ft  = self._get_time_results()
         commcost = self._comm_costs()
         df_ft    = pd.DataFrame({'round':round_ft, 'iter':iters_ft, 'total_time':time_ft, 'comm_cost':commcost})
         return df_ft.assign(name=name) if name else df_ft
 
     # Abel: estimate comm costs
-    def _comm_costs(self):
+    def _comm_costs(self, out='megabytes'):
         check_is_fitted(self)
         n_passive = self.n_parties_ - 1
         if self.mode == "vertical" and self.partition_mode == "vertical":
-            # client w/ less features as coord
-            n_passive_features = sum(self.feature_sizes_) - min(self.feature_sizes_)
+            # 1st client as coord (active node)
+            n_passive_features = sum(self.feature_sizes_[1:])
         else:
             if not 2 <= self.n_parties_ <= self.n_features_:
                 raise ValueError("At least two clients w/ one feature each!")
@@ -401,6 +452,8 @@ class FLModel(fedtreeBase):
 
         comm_bytes_tree = gh_bytes_per_tree + hist_bytes_per_node * nodes_per_tree
         results = pd.Series(comm_bytes_tree, index=range(self.n_trees)).cumsum()
+        if out == "megabytes":      results /= 1e6
+        elif out == "gigabytes":    results /= 1e9
         return results
 
     def _build_feature_slices(self, n_features, n_parties):
