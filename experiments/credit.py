@@ -167,16 +167,20 @@ def check_lipschitz(X, lam, clf=True):
 #%% (1a) - Split balanceado - BCD ROLANN
 # BCD params
 bcd_grid  = {
-    'p': [2, 4, 8, 12],                     # split
-    'mode_bcd': ['sequential', 'parallel'], # modes
+    #'p': [2, 4, 8, 12],                     # split
+    #'mode_bcd': ['sequential', 'parallel'], # modes
+    'p': [[18, 11], [4, 25]],
+    'mode_bcd': ['parallel'],
     'lr': [1],                              # learning rate
     'tol': [0],                             # tol diff_Z
     'max_iter': [1000],                     
     'heur': [True]                          # parallel heuristic
 }
 rolann_grid = {
-    'f_act': ['logs', 'tanhip'],
-    'lam': [.001, .1, 1, 100],
+    'f_act': ['logs'],
+    'lam': [.1],
+    #'f_act': ['logs', 'tanhip'],
+    #'lam': [.001, .1, 1, 100],
 }
 
 # Lanzamos experimento
@@ -201,13 +205,17 @@ df_bcd = pd.concat(dfs)
 #%% (1b) - Split balanceado - VFL LR
 from sklearn.linear_model import LogisticRegression
 
-lam_lr  = [.0001, 0.01, 1, 100]
-lr_bfgs = [.5, 1]                   # learning rates bfgs: medio paso y paso quasi-Newton entero
-lr_gd   = [float(np.round(f/check_lipschitz(X_train, max(lam_lr), clf=True), decimals=2))
-           for f in lr_bfgs]        # learning rates gd: inversa cte Lipschitz
+#lam_lr  = [.0001, 0.01, 1, 100]
+#lr_bfgs = [.5, 1]                   # learning rates bfgs: medio paso y paso quasi-Newton entero
+#lr_gd   = [float(np.round(f/check_lipschitz(X_train, max(lam_lr), clf=True), decimals=2))
+#           for f in lr_bfgs]        # learning rates gd: inversa cte Lipschitz
+lam_lr  = [.1]
+lr_bfgs = [1]
+lr_gd   = [float(np.round(1/check_lipschitz(X_train, max(lam_lr), clf=True), decimals=2))]
 
 vfl_grid = {
-    'p':        [2, 4, 8, 12],      # split
+    #'p':        [2, 4, 8, 12],      # split
+    'p': [[18, 11], [4, 25]],
     'taylor':   [False],            # only if fhe is involved
 }
 lr_grid = {
@@ -247,12 +255,17 @@ from sklearn.model_selection import ParameterGrid
 from fedtree import FLClassifier
 from sklearn.metrics import roc_auc_score, accuracy_score
 
-ft_params = {'mode': 'vertical', 'partition_mode': 'vertical', 'privacy_tech': 'none', 'seed': SEED, 'verbose': 0}
+ft_params = {'mode': 'vertical', 'partition_mode': 'vertical', 'privacy_tech': 'none', 'seed': SEED, 'verbose': 1}
 ft_grid = {
-    'n_parties':        [2, 4, 8, 12],      # split
-    'max_depth':        [3, 6],
-    'n_trees':          [50, 100],
-    'learning_rate':    [.05, .1],
+    #'n_parties':        [2, 4, 8, 12],      # split
+    #'max_depth':        [3, 6],
+    #'n_trees':          [50, 100],
+    #'learning_rate':    [.05, .1],
+    'n_parties':        [[18, 11], [4, 25]],
+    'max_depth':        [6],
+    'n_trees':          [50],
+    'learning_rate':    [.1],
+
     'max_num_bin':      [32],
     'lambda_ft':        [1],                # l2 reg
 }
@@ -262,7 +275,10 @@ for params in tqdm(ParameterGrid(ft_grid), desc='FedTree'):
     ft_mdl.set_params(**params)
     ft_mdl.fit(X_train, y_train)
     df = ft_mdl.get_results(train_Xy=(X_train, y_train), test_Xy=(X_val, y_val), name='ft_bal')
-    df = df.assign(**params).assign(mode='gbdt')
+    #df = df.assign(**params).assign(mode='gbdt')
+    df = df.assign(**params|{'n_parties':   len(params['n_parties']),
+                             'p_ini':       str(params['n_parties']),
+                             'mode':        'gbdt'})
     df = df.rename(columns={'acc_test': 'acc_val', 'auc_test': 'auc_val', 'lambda_ft': 'lam',
                             'learning_rate': 'lr', 'n_parties': 'p'})
     auctest = ft_mdl.get_scores((X_test, y_test), roc_auc_score, proba=True, name='auc_test')
@@ -281,7 +297,9 @@ from sklearn.metrics import roc_auc_score, accuracy_score, log_loss
 nn_params = {'shuffle':True, 'device':'cpu', 'verbose':False, 'random_state':SEED, 'snapshot_frequency':3}
 nn_grid = {
     # Arquitectura
-    'n_parties':            [2, 4, 8 ,12],          # split (int)
+    #'n_parties':            [2, 4, 8 ,12],          # split (int)
+    'n_parties': [[18, 11], [4, 25]],
+
     #'hidden_dims_clients'|'hidden_dims_server'     # capas ocultas
     'activation':           ['relu'],               # 'relu'|'tanh'|'gelu'
 
@@ -296,12 +314,14 @@ nn_grid = {
     'min_delta':            [0],                    # float (if ↑ True)
 
     # Optimizador       
-    'learning_rate':        [.001, .003],           # float
+    #'learning_rate':        [.001, .003],           # float
+    'learning_rate': [.001],
 
     'optimizer':            ['adamw'],              # 'sgd'|'adam'|'adamw'
     'momentum':             [0.0],                  # float
     'weight_decay':         [1e-4],                 # float
-    'dropout':              [0, .2],                # float (0<=dropout<1)
+    #'dropout':              [0, .2],                # float (0<=dropout<1)
+    'dropout':              [0,]
 }
 nn_grids = [ # emparejamos cada red para no mezclar/cruzar arquitecturas diferentes
     nn_grid | {"hidden_dims_clients": [(16,)],      "hidden_dims_server": [(32,)]  },
@@ -315,7 +335,11 @@ for params in tqdm(ParameterGrid(nn_grids), desc='SplitNN'):
     nn_mdl.fit(X_train, y_train)
     batch = nn_mdl.batch_history_.set_index('iter').sort_index()
     df = nn_mdl.get_results(train_Xy=(X_train, y_train), test_Xy=(X_val, y_val), name='nn_bal')
-    df = df.assign(**params|{k:str(v) for k,v in params.items() if k.startswith('hidden')}) # hidden_* como strings
+    #df = df.assign(**params|{k:str(v) for k,v in params.items() if k.startswith('hidden')}) # hidden_* como strings
+    df = df.assign(**params|{'hidden_dims_clients': str(params['hidden_dims_clients']),
+                             'hidden_dims_server':  str(params['hidden_dims_server']),
+                             'n_parties':           len(params['n_parties']),
+                             'p_ini':               str(params['n_parties'])})
     df = df.assign(hidden_dims=df.hidden_dims_clients + "/" + df.hidden_dims_server)        # arq. global en un campo
     df = df.rename(columns={'acc_test':'acc_val','auc_test':'auc_val','logloss_test':'logloss_val',
                             'learning_rate':'lr','n_parties':'p', 'optimizer':'mode'})
