@@ -1,6 +1,6 @@
 from sklearn.base import BaseEstimator
 from sklearn.base import RegressorMixin, ClassifierMixin
-from sklearn.metrics import mean_squared_error, accuracy_score, roc_auc_score, r2_score, root_mean_squared_error
+from sklearn.metrics import mean_squared_error, roc_auc_score, root_mean_squared_error
 
 from time import perf_counter   # Abel: time fit process
 import pandas as pd             # Abel: results dataframe
@@ -541,46 +541,33 @@ class FLClassifier(fedtreeClassifierBase, FLModel):
         return history
 
     # Abel:
-    def get_results(self, train_Xy, test_Xy, proba=True, name=None):
-        Xtrain, ytrain  = train_Xy
-        Xtest, ytest    = test_Xy
+    def get_results(self, name=None):
 
-        results = []
-        if proba:
-            proba_train = self.predict_history(Xtrain)
-            proba_test  = self.predict_history(Xtest)
-            pred_train  = self.classes_[(proba_train > .5).astype(int)]
-            pred_test   = self.classes_[(proba_test  > .5).astype(int)]
-            results = {
-                "acc_train": [accuracy_score(ytrain, pred) for pred in pred_train],
-                "acc_test":  [accuracy_score(ytest, pred)  for pred in pred_test],
-                "auc_train": [roc_auc_score(ytrain,  prob) for prob in proba_train],
-                "auc_test":  [roc_auc_score(ytest,   prob) for prob in proba_test],
-            }
-        else:
-            pred_train = self.predict_history(Xtrain, proba=False)
-            pred_test  = self.predict_history(Xtest, proba=False)
-            results = {
-                "rmse_train": [root_mean_squared_error(ytrain, pred) for pred in pred_train],
-                "rmse_test":  [root_mean_squared_error(ytest, pred)  for pred in pred_test],
-                "r2_train":   [r2_score(ytrain, pred) for pred in pred_train],
-                "r2_test":    [r2_score(ytest,  pred) for pred in pred_test],
-            }
-
-        metrics_history = pd.DataFrame(results)
-        iter_history    = super()._get_results(name)
-        df_results      = pd.concat([iter_history, metrics_history], axis=1)
-        
-        return df_results
+        # Fit history
+        df = super()._get_results(name)
+        p = len(self.n_parties) if isinstance(self.n_parties, (list, tuple)) else self.n_parties
+        params = {'p': p, 'p_ini': str(self.n_parties), 'max_depth': self.max_depth,
+                  'n_trees': self.n_trees, 'lr': self.learning_rate, 'lam': self.lambda_ft,
+                  'max_bin': self.max_num_bin, 'mode': 'gbdt'}
+        return df.assign(**params)
 
     # Abel: aux fn.
-    def get_scores(self, Xy, scorer, proba=True, name=None):
+    def get_scores(self, Xy, scorer_lst, name=None):
+        # `score_lst`: list with tuples (metric_fn | proba | name)
+        # being `metric_fn`: sklearn.metrics function
+        #       `proba`: whether fn requires probabilities or labels
+        #       `name`: associated col name in resulting dataframe
         X, y    = Xy
         proba_hist  = self.predict_history(X)
-        pred_hist   = self.classes_[(proba_hist > .5).astype(int)] if not proba else proba_hist
-        scores      = [scorer(y, pred) for pred in pred_hist]
-        return pd.Series(scores, name=name)
-
+        pred_hist   = self.classes_[(proba_hist > .5).astype(int)]
+        # multiple metric fn (fn, proba, name)
+        results = {}
+        for element in scorer_lst:
+            metric_fn, proba, metric_name = element
+            preds = proba_hist if proba else pred_hist
+            results[f"{metric_name}_{name}"] = [metric_fn(y, pred) for pred in preds]
+        return pd.DataFrame(results)
+        
 
 # Abel: mixins should be on the left for proper MRO
 class FLRegressor(fedtreeRegressorBase, FLModel):

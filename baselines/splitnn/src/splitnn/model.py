@@ -7,7 +7,7 @@ import pandas as pd
 import torch
 from torch import nn
 from torch.utils.data import DataLoader, TensorDataset
-from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin
+from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, check_is_fitted
 from typing import Literal, Sequence, Self
 
 
@@ -286,7 +286,8 @@ class SplitNN(BaseEstimator):
                 self.n_iter_ += 1
                 step_elapsed  = time.perf_counter() - step_start
                 rep_values    =  batch_n * self.n_parties_ * client_dims[-1]
-                backward_bytes = forward_bytes = rep_values * np.dtype(np.float32).itemsize
+                bytes_per_value = np.dtype(np.float32).itemsize # 4 (float32), 8 (float64)
+                backward_bytes  = forward_bytes = rep_values * bytes_per_value
                 # Update batch record history
                 batch_records.append({
                     "iter":         self.n_iter_,
@@ -464,66 +465,58 @@ class SplitNN(BaseEstimator):
             return predictions.reshape(-1)
 
 
-    def get_results(self, train_Xy, test_Xy, name=None):
+    def get_results(self, name=None):
         # Returns dataframe with the evolution of different score metrics
+        check_is_fitted(self)
         if self.snapshot_frequency == 0:
             raise AttributeError("No evolution results are possible w/ nil `snapshot_frequency`!")
         if not self.weight_snapshots_:
             raise ValueError("Empty weight dictionary. Train the model first!")
 
-        Xtrain, ytrain  = train_Xy
-        Xtest, ytest    = test_Xy
-        iter = sorted(self.weight_snapshots_)
-        results = []
-        if self.task == 'classification':
-            from sklearn.metrics import roc_auc_score, accuracy_score, log_loss
-            for i in iter:
-                proba_train = self.predict_proba_at(Xtrain, iter=i)
-                proba_test  = self.predict_proba_at(Xtest, iter=i)
-                pred_train  = self.classes_[proba_train.argmax(axis=1)]
-                pred_test   = self.classes_[proba_test.argmax(axis=1)]
-                results.append({
-                    "iter": i,
-                    "acc_train": accuracy_score(ytrain, pred_train),
-                    "auc_train": roc_auc_score(ytrain, proba_train[:, 1]),
-                    "logloss_train": log_loss(ytrain, proba_train),
-                    "acc_test": accuracy_score(ytest, pred_test),
-                    "auc_test": roc_auc_score(ytest, proba_test[:, 1]),
-                    "logloss_test": log_loss(ytest, proba_test),
-                })
-        else:
-            from sklearn.metrics import root_mean_squared_error, r2_score
-            for i in iter:
-                pred_train = self.predict_at(Xtrain, iter=1)
-                pred_test  = self.predict_at(Xtest,  iter=i)
-                results.append({
-                    "iter": i,
-                    "rmse_train": root_mean_squared_error(ytrain, pred_train),
-                    "r2_train": r2_score(ytrain, pred_train),
-                    "rmse_test": root_mean_squared_error(ytest, pred_test),
-                    "r2_test": r2_score(ytest, pred_test),
-                })
-        batch = self.batch_history_.set_index('iter').sort_index()
-        metrics_history = (pd.DataFrame(results)
-                           .assign(total_time=lambda x: x.iter.map(batch.elapsed_time),
-                                   comm_cost=lambda x:  x.iter.map(batch.comm_cost.cumsum())))
-        return metrics_history.assign(name=name) if name else metrics_history
+        iters   = sorted(self.weight_snapshots_.keys())
+        batch   = self.batch_history_.set_index('iter').sort_index()
+        df_iter = batch.query("iter in @iters").copy().reset_index()
+        params  = self.get_params().copy()
+        p       = params.pop('n_parties')
+        extra   = {'f_act': params.pop('activation'),
+                   'lr': params.pop('learning_rate'),
+                   'p': p if isinstance(p, int) else len(p),
+                   'p_ini': str(p),
+                   'mode': params.pop('optimizer'),
+                   'hidden_dims': str(params.pop('hidden_dims_clients')) + "/" + str(params.pop('hidden_dims_server')),
+                   'params': str(params)}
+        df      = df_iter.assign(**extra).drop(columns=['batch_size', 'batch'])
+        df      = df.assign(name=name) if name is not None else df
+        return df
 
-    def get_scores(self, Xy, scorer, proba=True, name=None):
+    
+    def get_scores(self, Xy, scorer_lst, name=None):
         # Returns series with the evolution of the given `scorer` metrics
+        # `score_lst`: list with tuples (metric_fn | proba | name)
+        # being `metric_fn`: sklearn.metrics function
+        #       `proba`: whether fn requires probabilities or labels
+        #       `name`: associated col name in resulting dataframe
+        check_is_fitted(self)
         if self.snapshot_frequency == 0:
             raise AttributeError("No evolution results are possible w/ nil `snapshot_frequency`!")
         if not self.weight_snapshots_:
             raise ValueError("Empty weight dictionary. Train the model first!")
         iter = sorted(self.weight_snapshots_)
         X, y = Xy
-        scores = []
-        for i in iter:
-            prob = self.predict_proba_at(X, iter=i)
-            pred = self.classes_[prob.argmax(axis=1)] if not proba else prob[:, 1]
-            scores.append(scorer(y, pred))
-        return pd.Series(scores, name=name)
+        
+        # predictions
+        probs = [self.predict_proba_at(X, iter=i)   for i in iter]
+        preds = [self.classes_[prob.argmax(axis=1)] for prob in probs]
 
+        # multiple metric fn (fn, proba, name)
+        results = {}
+        for element in scorer_lst:
+            metric_fn, proba, metric_name = element
+            y_preds = np.asarray(probs)[:,:,1] if proba else np.asarray(preds)
+            results[f"{metric_name}_{name}"] = [metric_fn(y, y_pred) for y_pred in y_preds]
+        df_scores = pd.DataFrame(results).assign(iter=iter)
+        return df_scores
+        
 class SplitNNClassifier(ClassifierMixin, SplitNN):
     """Wrapper for classification. Explicit init params for sklearn support."""
     def __init__(

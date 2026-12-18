@@ -9,7 +9,7 @@ L2 para el escenario federado VFL en tareas de clasificación o regresión.
 import numpy as np
 import pandas as pd
 from time import perf_counter
-from sklearn.metrics import accuracy_score, root_mean_squared_error
+from sklearn.metrics import roc_auc_score, root_mean_squared_error
 import numpy as np
 
 
@@ -68,7 +68,7 @@ def val_loss_log(y, z, w, lam, taylor=False, reg_bias=False):
     loss    = log_likelihood_taylor(y_f, z_f) if taylor else log_likelihood(y_f, z_f)
     loss_l2 = np.sum(w**2) if reg_bias else np.sum(w[1:]**2)
     
-    return loss + 0.5 * lam * loss_l2
+    return loss + .5 * lam * loss_l2
 
 def compute_loss_linear(w, X, y, lam, **kwargs):
     # Adapts `val_loss_linear` to the same signature as `ROLANN.compute_loss_J_w` for easier comparisons.
@@ -117,7 +117,7 @@ class LRClient:
         # Pesos inicializados a cero
         self.w_ = np.zeros([self.m, 1])
         # Ajustamos regularización a VFL: lam_vfl = lam / N (muestras)
-        self.lam /= self.n
+        self.lam_vfl_ = self.lam / self.n
         self.precomputed_ = True
         if self.debug:  self.history= {'norm_grd': [], 'norm_res': [], 'norm_inp': []}
 
@@ -132,7 +132,7 @@ class LRClient:
         
         # Gradiente de la función de pérdida: Cross-Entropy con regularización L2
         grad = (self.Xp @ e) / self.n       # promedio entre no. muestras
-        reg_term = self.lam * self.w_
+        reg_term = self.lam_vfl_ * self.w_
         if self.id == 1 and not reg_bias:
             reg_term[0] = 0.0   # no regularizo bias
         grad += reg_term 
@@ -217,8 +217,9 @@ class LRCoordinator:
 
         # [INIT HISTORY]
         print(f"Iniciando VFL {self.__class__.__name__} (modo={method}, taylor={taylor}, reg_bias={reg_bias}) con lr={lr}, tol={tol}, max_iter={max_iter}...")
-        self.hparams = {'max_iter': max_iter, 'tol': tol, 'lr': lr, 'mode': method, 'taylor': taylor, 'p': len(self.clients), 'init': init, 'f_act': self.f_act}
-        self.history = {'diff_w': [], 'diff_Z': [], 'diff_w_lr': [], 'loss':[], 'score_test': [], 'score_train': [], 'time': [], 'w_i': []}
+        self.hparams = {'max_iter': max_iter, 'tol': tol, 'lr': lr, 'mode': method, 'taylor': taylor, 'init': init, 'f_act': self.f_act,
+                        'p': len(self.clients), 'p_ini': str([len(c.X) for c in self.clients]), 'lam': self.clients[0].lam}
+        self.history = {'diff_w': [], 'diff_Z': [], 'diff_w_optim': [], 'loss':[], 'score_test': [], 'score_train': [], 'time': [], 'w_i': []}
         # [RESET]
         self.reset(hard=False)  # Reiniciamos pesos de clientes de 'fits' anteriores
         
@@ -231,11 +232,9 @@ class LRCoordinator:
         # F. activación y otras func. auxiliares
         if self.f_act == 'logs':
             f_act       = logsig_taylor if taylor else logsig
-            map_pred    = lambda y: np.where(y >= 0.5, 1, 0)
-            metric_fn   = accuracy_score
+            metric_fn   = roc_auc_score
         else:
             f_act       = linear
-            map_pred    = lambda y: y
             metric_fn   = root_mean_squared_error
 
         # [PRECOMPUTE]: inexistente, solo asignamos matrices de datos locales X_i e inicializamos pesos w_i
@@ -246,7 +245,7 @@ class LRCoordinator:
         # [INIT PARAMS]: se puede incluir todo en un solo lazo sobre self.clients (TODO)
         w = np.concatenate([c.w_ for c in self.clients])
         Z = sum(c.get_net_input() for c in self.clients)
-        lam = self.clients[0].lam   # Para la pérdida correspondiente a la reg. L2 - asumimos igual en todos los clientes
+        lam = self.clients[0].lam_vfl_   # Para la pérdida correspondiente a la reg. L2 - asumimos igual en todos los clientes
 
         # [LOOP]
         for iter in range(max_iter):
@@ -291,17 +290,11 @@ class LRCoordinator:
             if self.w_lr is not None:
                 self.w_lr = self.w_lr.reshape(-1, 1)                # aseguramos vector columna
                 diff_w_lr = np.linalg.vector_norm(w - self.w_lr)    # respecto a w_lr
-                self.history['diff_w_lr'].append(diff_w_lr)
+                self.history['diff_w_optim'].append(diff_w_lr)
 
             # Información de iteración para estudio - monitorización métricas alcanzadas
-            mapped_pred = map_pred(f_act(Z))    # antes (y_pred) que corresponde con el Z_iter viejo
-            score_train = metric_fn(self.y, mapped_pred)
-            score_test = np.nan
-            if self.test_data:
-                y_pred_test = f_act(X_test.T @ w)
-                mapped_pred_test = map_pred(y_pred_test)
-                score_test = metric_fn(y_test, mapped_pred_test)
-
+            score_train = metric_fn(self.y, f_act(Z))
+            score_test  = metric_fn(y_test, f_act(X_test.T @ w)) if self.test_data else np.nan
             self.history['score_train'].append(score_train)
             self.history['score_test'].append(score_test)
             
@@ -317,14 +310,29 @@ class LRCoordinator:
         # Guardamos pesos finales
         self.w_ = w
                 
-    def get_results(self, name=None):
+    def get_results(self, name=None, **kwargs):
         # Return coordinator history as a DataFrame
         df = pd.DataFrame.from_dict(self.history, orient='index').transpose()
         df['iter'] = df.index + 1
         if name:     df['name'] = name
         for k, v in self.hparams.items():
             df[k] = v
-        return df
+        # time / comm cost / scores
+        df['total_time'] = df.time.cumsum()
+        df['comm_cost']  = self.communication_costs(df.iter.max(), **kwargs)
+        metric_name = "rmse" if self.f_act == 'linear' else 'auc' 
+        metric_cols = {'score_test': metric_name + "_val", 'score_train': metric_name + "_train"}
+        return df.rename(columns=metric_cols)
+
+    def communication_costs(self, k, out='megabytes'):
+        # Same costs as BCDROLANN per output: 'k' iters, 'p' clients, 'n' vector size of residuals
+        # Returns sum in out='bytes'|'megabytes'|'gigabytes', size_byte → 4 bytes (float32), 8 (float64), etc
+        size_bytes = np.dtype(np.float32).itemsize
+        iters, p, n = np.arange(1, k+1), len(self.clients), len(self.y.flatten())
+        comm_costs = iters * p * n * size_bytes       # per output
+        if out == 'megabytes':      comm_costs = comm_costs / 1e6
+        elif out  == 'gigabytes':   comm_costs = comm_costs / 1e9
+        return pd.Series(comm_costs, name=out)
     
     def get_client_results(self, name=None):
         # Returns all client history as a single DataFrame

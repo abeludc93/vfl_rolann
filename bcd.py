@@ -29,7 +29,7 @@ from time import perf_counter
 # Third-party libraries
 import numpy as np
 import pandas as pd
-from sklearn.metrics import root_mean_squared_error, accuracy_score
+from sklearn.metrics import root_mean_squared_error, roc_auc_score
 import tenseal as ts
 from cryptography.hazmat.primitives.asymmetric import x25519
 # Application modules
@@ -37,7 +37,7 @@ from activation_functions import load_act_fn, map_labels
 
 
 class BCDClient:
-    def __init__(self, id, X, f_act='linear', lam=0.001, debug=True):
+    def __init__(self, id, X, f_act='linear', lam=0.001, debug=False):
         # Constructor
         self.id     = id        # ID cliente. (id == 1 -> responsable del 'bias')
         self.X      = X         # Matriz de datos local m x n (variables, muestras)
@@ -178,14 +178,19 @@ class BCDCoordinator:
         # Guardamos pesos finales
         self.w_ = w
 
-    def get_results(self, name=None):
+    def get_results(self, name=None, **kwargs):
         # Devuelve el historial del proceso de entrenamiento (dataframe)
         df = pd.DataFrame.from_dict(self.history, orient='index').transpose()
         df['iter'] = df.index + 1
         if name:     df['name'] = name
         for k, v in self.hparams.items():
             df[k] = v
-        return df
+        # Comm costs / time / scores
+        df['total_time'] = df.time.cumsum() + df.time_setup
+        df['comm_cost']  = self.communication_costs(df.iter.max(), **kwargs)
+        metric_name = "rmse" if self.f_act == 'linear' else 'auc' 
+        metric_cols = {'score_test': metric_name + "_val", 'score_train': metric_name + "_train"}
+        return df.rename(columns=metric_cols)
     
     def get_client_results(self, name=None):
         # Devuelve el historial de todos los clientes (en un solo dataframe)
@@ -203,20 +208,6 @@ class BCDCoordinator:
         y_pred = f(z).reshape([-1, 1])
 
         return y_pred
-    
-    def simple_score(self, true, pred):
-        # Métrica simple para historial con RMSE/accuracy
-        if self.f_act == 'linear':
-            # suponemos regresión
-            score = root_mean_squared_error(true, pred)
-        else:
-            # suponemos clasificación
-            _, negpos_tuple = map_labels(self.f_act)
-            UMBRAL = 0.5 * sum(negpos_tuple)
-            y_pred = np.where(pred <= UMBRAL, 0, 1)
-            score = accuracy_score(true, y_pred)
-
-        return score
 
     # [Funciones protegidas para fit(): sobreescribir en clases hijas para modificar su comportamiento]
     def _reset(self, hard=False):
@@ -237,12 +228,13 @@ class BCDCoordinator:
     
     def _init_history(self, max_iter, tol, mode, init, heur, t_setup):
         # Historial para metricas y monitorizacion de convergencia 
-        self.history = {'diff_w': [], 'diff_Z': [], 'diff_w_rolann': [], 'lr': [],
-                        'score_test': [], 'score_train': [], 'time': [], 'w_i': []}
+        self.history = {'diff_w': [], 'diff_Z': [], 'diff_w_optim': [], 'score_train': [],
+                        'score_test': [],'lr': [], 'time': [], 'w_i': [], 'loss': []}
         # Info estática sobre la ejecución (siempre fijas)
-        num_p, fact = len(self.clients), self.f_act
-        self.hparams = {'max_iter': max_iter, 'tol': tol, 'mode': mode, 'init': init,
-                        'p': num_p, 'f_act': fact, 'heur': heur, 'time_setup': t_setup}
+        p, num_p  = str([len(c.X) for c in self.clients]), len(self.clients)
+        lam, fact = self.clients[0].lam, self.f_act
+        self.hparams = {'max_iter': max_iter, 'tol': tol, 'mode': mode, 'init': init, 'lam': lam,
+                        'p': num_p, 'p_ini': p, 'f_act': fact, 'heur': heur, 'time_setup': t_setup}
 
     def _init_params(self):
         # Variables bucle BCD_ROLANN:
@@ -317,10 +309,10 @@ class BCDCoordinator:
     def _update_history(self, w_iter, Z_iter, Z, lr, t_iter):
         # Guarda la información relevante de la iteracion:
 
-        w = np.concatenate([c.w for c in self.clients])         # pesos iter
-        diff_w = np.linalg.vector_norm(w - w_iter)              # respecto a pesos anteriores                  # residuos iter
-        Z_metric = self._get_Z_for_metrics(Z - Z_iter)          # residuos iter anterior
-        diff_Z = np.linalg.vector_norm(Z_metric)              # respecto a residuos anteriores
+        w = np.concatenate([c.w for c in self.clients]) # pesos iter
+        diff_w = np.linalg.vector_norm(w - w_iter)      # respecto a pesos anteriores
+        Z_metric = self._get_Z_for_metrics(Z - Z_iter)  # residuos iter anterior
+        diff_Z = np.linalg.vector_norm(Z_metric)        # respecto a residuos anteriores
 
         # (1) Info convergencia
         self.history['diff_w'].append(diff_w)
@@ -329,18 +321,18 @@ class BCDCoordinator:
         self.history['lr'].append(lr)
         if self.w_rolann is not None:
             diff_w_rolann = np.linalg.vector_norm(w - self.w_rolann)    # respecto a w_rolann
-            self.history['diff_w_rolann'].append(diff_w_rolann)
-        
+            self.history['diff_w_optim'].append(diff_w_rolann)
+        self.history['loss'].append(self._compute_loss(w_iter, Z_iter))
+
         # (2) Métricas
         f, _ , _ = load_act_fn(self.f_act)
-        if self.test_data is not None:  # Test
-            ypred_test = f(self._Xtest.T @ w)
-            score_test = self.simple_score(self._ytest, ypred_test)
-            self.history['score_test'].append(score_test)
+        metric_fn= root_mean_squared_error if self.f_act == 'linear' else roc_auc_score
         ypred_train = f(self._get_Z_for_metrics(Z)) # Train
         ytrain = self.d.reshape([-1, 1])
-        score_train = self.simple_score(ytrain, ypred_train)
-        self.history['score_train'].append(score_train)
+        self.history['score_train'].append(metric_fn(ytrain, ypred_train))
+        if self.test_data is not None:              # Test
+            ypred_test = f(self._Xtest.T @ w)
+            self.history['score_test'].append(metric_fn(self._ytest, ypred_test))
 
         # (3) Tiempo transcurrido
         self.history['time'].append(t_iter)
@@ -393,6 +385,33 @@ class BCDCoordinator:
 
         # o devuelve el mismo si no se activó la heurística o nueva estimación en caso contrario
         return lr   
+
+    # [Funciones auxiliares]
+    def _compute_loss(self, w, z):
+        # Cálculo de la función objetivo J(w) de ROLANN
+        _, f_inv, f_der = load_act_fn(self.f_act)
+        f_map, _        = map_labels(self.f_act)
+        d_bar           = f_inv(f_map(self.d.reshape(-1,1)))
+        f_dbar          = f_der(d_bar)
+        e_bar           = d_bar - z
+        F_e             = f_dbar * e_bar
+        lam             = self.clients[0].lam
+        # 1er sumando J(w): pérdida
+        loss = np.sum(F_e ** 2)
+        # 2o sumando J(w): regularización
+        reg_loss = lam * np.sum(w ** 2)
+        return .5 * (loss + reg_loss)
+
+    def communication_costs(self, k, out='megabytes'):
+        # Comm costs of BCD_ROLANN per output: 'k' iters, 'p' clients, 'n' vector size of residuals
+        # Returns sum in out='bytes'|'megabytes'|'gigabytes', size_byte → 4 bytes (float32), 8 (float64), etc
+        size_bytes = np.dtype(np.float32).itemsize
+        iters, p, n = np.arange(1, k+1), len(self.clients), len(self.d.flatten())
+        comm_costs = iters * p * n * size_bytes       # per output
+        if out == 'megabytes':      comm_costs = comm_costs / 1e6
+        elif out  == 'gigabytes':   comm_costs = comm_costs / 1e9
+        return pd.Series(comm_costs, name=out)
+
 
 #=============================================================
 #===[Versiones del coordinador con paralelización efectiva]===

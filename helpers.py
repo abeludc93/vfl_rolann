@@ -616,7 +616,7 @@ def optimality_gap(loss, min_loss=None, percentage=False):
     if min_loss is not None and min_loss < loss.min():
         lb = min_loss
     else:
-        lb =loss.min()
+        lb = loss.min()
     opt_gap = loss - lb
     if percentage:  opt_gap = opt_gap / lb * 100
     return opt_gap
@@ -721,9 +721,22 @@ def decision_function(X, w, f_act):
     y_pred = f(z).reshape([-1, 1])
     return y_pred
 
-#=======================
-#===[(5) Convergence]===
-#=======================
+def compute_metric(df, name, metric_fn, X, y, label=False):
+    # Computes metric score evolution for function `metric_fn` and `(X, y)` data
+    # Stores results in column `name` in results dataframe `df`
+    # If 'metric_fn' requires label instead of raw predictions, use `labels=True`
+    # Asumes BCDROLANN or LRVFL, `df` with saves weights under `w_i` and `f_act`.
+    f_act       = df.f_act.iloc[0]
+    _, eps      = map_labels(f_act)
+    threshold   = .5 * sum(eps)
+    map_pred    = lambda y: np.where(y <= threshold, 0 , 1) if label else y
+    df[name]    = [metric_fn(y, map_pred(decision_function(X, w, f_act))) for w in df.w_i]
+    return df
+
+
+#%% 5. Convergence
+#===================
+#===================
 
 def check_condition(X, lam=1e-3, f_act="linear"):
     # Computes condition number of matrix A = H H^T + lam I. [A w = b ;  b = H F d_bar]
@@ -875,3 +888,12 @@ def compute_max_lr_parallel(X, p, lam=1e-3, f_act="linear"):
     lr_max = 2.0 / gamma_max
 
     return lr_max
+
+def check_lipschitz(X, lam, clf=True):
+    # Computes theoretical max learning rate for LogisticRegression/Ridge GD
+    n = len(X)
+    X_ones = np.column_stack((np.ones(n), X))
+    sigma_sq = np.linalg.norm(X_ones, ord=2) ** 2
+    c = .25 if clf else 1
+    L = (c * sigma_sq + lam) / n
+    return L

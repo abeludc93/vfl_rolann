@@ -147,22 +147,9 @@ print(f"Accuracy test: {100 * acc_test:.2f} %")     # 77.87 %
 print(f"AUC train: {100 * auc_train:.2f} %")        # 50    %
 print(f"AUC test: {100 * auc_test:.2f} %")          # 50    %
 
-#%% ===================================================================================
 # %% [ESCENARIOS VFL]
-from helpers import run_grid_search, run_grid_search_lr, compute_extra_results, decision_function
-from sklearn.metrics import roc_auc_score
-
-def compute_roc_auc(df, X, y, f_act, name):
-    df[name] = [roc_auc_score(y, decision_function(X, w, f_act)) for w in df.w_i]
-    return df
-
-def check_lipschitz(X, lam, clf=True):
-    n = len(X_train)
-    X_ones = np.column_stack((np.ones(n), X))
-    sigma_sq = np.linalg.norm(X_ones, ord=2) ** 2
-    c = .25 if clf else 1
-    L = (c * sigma_sq + lam) / n
-    return L
+from helpers import run_grid_search, run_grid_search_lr, check_lipschitz, compute_metric
+from sklearn.metrics import roc_auc_score, accuracy_score
 
 #%% (1a) - Split balanceado - BCD ROLANN
 # BCD params
@@ -190,21 +177,13 @@ exps = run_grid_search(X_train, y_train, X_val, y_val, rolann_grid|bcd_grid, mod
 dfs = []
 for mdl, vfl_mdl in exps:
     w_optim, f_act, lam = mdl[0].w_, mdl[0].f_act, mdl[0].lam
-    df      = vfl_mdl[0].get_results(name='bcd_bal')
-    extra   = compute_extra_results(df, w_optim=w_optim, X=X_train, y=y_train, lam=lam, f_act=f_act)
-    extra   = compute_roc_auc(extra, X_train, y_train, f_act, 'auc_train')
-    extra   = compute_roc_auc(extra, X_val, y_val, f_act, 'auc_val') 
-    extra   = compute_roc_auc(extra, X_test, y_test, f_act, 'auc_test')
-    extra   = extra.assign(lam=lam).rename(columns={'diff_w_rolann':    'diff_w_optim',
-                                                    'score_train':      'acc_train',
-                                                    'score_test':       'acc_val'})
-    dfs.append(extra)
+    df = vfl_mdl[0].get_results(name='bcd_bal')
+    df = compute_metric(df, 'auc_test', roc_auc_score, X_test, y_test, label=False)
+    dfs.append(df)
 df_bcd = pd.concat(dfs)
 
 
 #%% (1b) - Split balanceado - VFL LR
-from sklearn.linear_model import LogisticRegression
-
 #lam_lr  = [.0001, 0.01, 1, 100]
 #lr_bfgs = [.5, 1]                   # learning rates bfgs: medio paso y paso quasi-Newton entero
 #lr_gd   = [float(np.round(f/check_lipschitz(X_train, max(lam_lr), clf=True), decimals=2))
@@ -234,18 +213,9 @@ exps_lr.extend(exps__lr)
 # Unimos dataframes con resultados extra
 dfs = []
 for mdl, vfl_mdl in exps_lr:
-    w_optim = mdl[0].w_
-    if isinstance(mdl[0], LogisticRegression):  f_act, lam = 'logs',    1 / mdl[0].C
-    else:                                       f_act, lam = 'linear',  mdl[0].alpha
-    df      = vfl_mdl[0].get_results(name='lr_bal')
-    extra   = compute_extra_results(df, rolann=False, w_optim=w_optim, X=X_train, y=y_train, lam=lam, f_act=f_act)
-    extra   = compute_roc_auc(extra, X_train, y_train, f_act, 'auc_train')
-    extra   = compute_roc_auc(extra, X_val, y_val, f_act, 'auc_val') 
-    extra   = compute_roc_auc(extra, X_test, y_test, f_act, 'auc_test')
-    extra   = extra.assign(lam=lam).rename(columns={'diff_w_lr':    'diff_w_optim',
-                                                    'score_train':  'acc_train',
-                                                    'score_test':   'acc_val'})
-    dfs.append(extra)
+    df = vfl_mdl[0].get_results(name='lr_bal')
+    df = compute_metric(df, 'auc_test', roc_auc_score, X_test, y_test, label=False)
+    dfs.append(df)
 df_lr = pd.concat(dfs).assign(time_setup=0)
 
 
@@ -269,21 +239,18 @@ ft_grid = {
     'max_num_bin':      [32],
     'lambda_ft':        [1],                # l2 reg
 }
+
+metrics = [(roc_auc_score, True, 'auc'), (accuracy_score, False, 'acc')]
 dfs = []
 for params in tqdm(ParameterGrid(ft_grid), desc='FedTree'):
     ft_mdl = FLClassifier(**ft_params)
     ft_mdl.set_params(**params)
     ft_mdl.fit(X_train, y_train)
-    df = ft_mdl.get_results(train_Xy=(X_train, y_train), test_Xy=(X_val, y_val), name='ft_bal')
-    #df = df.assign(**params).assign(mode='gbdt')
-    df = df.assign(**params|{'n_parties':   len(params['n_parties']),
-                             'p_ini':       str(params['n_parties']),
-                             'mode':        'gbdt'})
-    df = df.rename(columns={'acc_test': 'acc_val', 'auc_test': 'auc_val', 'lambda_ft': 'lam',
-                            'learning_rate': 'lr', 'n_parties': 'p'})
-    auctest = ft_mdl.get_scores((X_test, y_test), roc_auc_score, proba=True, name='auc_test')
-    acctest = ft_mdl.get_scores((X_test, y_test), accuracy_score, proba=False, name='acc_test')
-    df = df.join(auctest).join(acctest)
+    df = ft_mdl.get_results(name='ft_bal')
+    #score_train = ft_mdl.get_scores(Xy=(X_train, y_train), scorer_lst=metrics, name='train')
+    score_val   = ft_mdl.get_scores(Xy=(X_val,  y_val),  scorer_lst=metrics, name='val')
+    score_test  = ft_mdl.get_scores(Xy=(X_test, y_test), scorer_lst=metrics, name='test')
+    df = df.join(score_val).join(score_test)
     dfs.append(df)
 df_ft = pd.concat(dfs)
 
@@ -292,13 +259,14 @@ df_ft = pd.concat(dfs)
 from tqdm import tqdm
 from sklearn.model_selection import ParameterGrid
 from splitnn import SplitNNClassifier
-from sklearn.metrics import roc_auc_score, accuracy_score, log_loss
+from sklearn.metrics import roc_auc_score, accuracy_score
 
 nn_params = {'shuffle':True, 'device':'cpu', 'verbose':False, 'random_state':SEED, 'snapshot_frequency':3}
 nn_grid = {
     # Arquitectura
     #'n_parties':            [2, 4, 8 ,12],          # split (int)
-    'n_parties': [[18, 11], [4, 25]],
+    #'n_parties': [[18, 11], [4, 25]],
+    'n_parties': [2],
 
     #'hidden_dims_clients'|'hidden_dims_server'     # capas ocultas
     'activation':           ['relu'],               # 'relu'|'tanh'|'gelu'
@@ -328,27 +296,21 @@ nn_grids = [ # emparejamos cada red para no mezclar/cruzar arquitecturas diferen
     nn_grid | {"hidden_dims_clients": [(64, 16)],   "hidden_dims_server": [(64,32)]},
 ]
 
+metrics = [(roc_auc_score, True, 'auc'), (accuracy_score, False, 'acc')]
 dfs = []
 for params in tqdm(ParameterGrid(nn_grids), desc='SplitNN'):
     nn_mdl = SplitNNClassifier(**nn_params)
     nn_mdl.set_params(**params)
     nn_mdl.fit(X_train, y_train)
-    batch = nn_mdl.batch_history_.set_index('iter').sort_index()
-    df = nn_mdl.get_results(train_Xy=(X_train, y_train), test_Xy=(X_val, y_val), name='nn_bal')
-    #df = df.assign(**params|{k:str(v) for k,v in params.items() if k.startswith('hidden')}) # hidden_* como strings
-    df = df.assign(**params|{'hidden_dims_clients': str(params['hidden_dims_clients']),
-                             'hidden_dims_server':  str(params['hidden_dims_server']),
-                             'n_parties':           len(params['n_parties']),
-                             'p_ini':               str(params['n_parties'])})
-    df = df.assign(hidden_dims=df.hidden_dims_clients + "/" + df.hidden_dims_server)        # arq. global en un campo
-    df = df.rename(columns={'acc_test':'acc_val','auc_test':'auc_val','logloss_test':'logloss_val',
-                            'learning_rate':'lr','n_parties':'p', 'optimizer':'mode'})
-    auctest = nn_mdl.get_scores((X_test, y_test), roc_auc_score, proba=True, name='auc_test')
-    logtest = nn_mdl.get_scores((X_test, y_test), log_loss, proba=True, name='log_test')
-    acctest = nn_mdl.get_scores((X_test, y_test), accuracy_score, proba=False, name='acc_test')
-    df = df.join(auctest).join(logtest).join(acctest)
+    df = nn_mdl.get_results(name='nn_bal')
+    #score_train = nn_mdl.get_scores(Xy=(X_train, y_train), scorer_lst=metrics, name='train')
+    score_val   = nn_mdl.get_scores(Xy=(X_val,  y_val),  scorer_lst=metrics, name='val')
+    score_test  = nn_mdl.get_scores(Xy=(X_test, y_test), scorer_lst=metrics, name='test')
+    df = df.merge(score_val, on='iter').merge(score_test, on='iter')
+    #df = df.join(score_val.iloc[:,:-1]).join(score_test.iloc[:,:-1])
     dfs.append(df)
 df_nn = pd.concat(dfs)
+
 
 #%%  Guardamos resultados
 import pandas as pd
@@ -363,7 +325,7 @@ INFO Y TODOs:
 + En esta 1era versión, se guarda extensivamente la evolución de las métricas para todos
   los modelos en sus diferentes DataFrames. Una versión más ligera y normativa haría:
   
-  1. Los "gridsearch" para afinar los hiperparams usando (X_val/y_val) y una métrica objetivo (auc).
+  1. Los "gridsearch" para afinar los hiperparams solo usando (X_val/y_val) y una métrica objetivo (auc).
   2. No necesitaría guardar los resultados intermedios ni su evolución, solo devolver los mejores params.
   3. Se tendría que normalizar de nuevo el conj. de datos (TRAIN|VAL), entrenar el mejor modelo de cada
      baseline sobre él y evaluar sobre TEST, guardando ahora sí la evolución de su comportamiento.
@@ -377,5 +339,5 @@ también se guardan más cantidad de resultados intermedios, que son buenos para
 de resultados. La idea es así hacer un gridsearch, obtener mejor modelo y guardar solo un dataframe
 con la evolución de resultados para cada mejor modelo de cada baseline.
 
-Lo único "irregular" de este script es que no se re-entrena y normaliza de nuevo el dataset (TRAIN|VAL).
+Lo único "irregular" de este script es que no se re-entrena y normaliza de nuevo el dataset con (TRAIN|VAL).
 """
