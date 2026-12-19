@@ -176,7 +176,6 @@ exps = run_grid_search(X_train, y_train, X_val, y_val, rolann_grid|bcd_grid, mod
 # Unimos dataframes de cada prueba con resultados extra
 dfs = []
 for mdl, vfl_mdl in exps:
-    w_optim, f_act, lam = mdl[0].w_, mdl[0].f_act, mdl[0].lam
     df = vfl_mdl[0].get_results(name='bcd_bal')
     df = compute_metric(df, 'auc_test', roc_auc_score, X_test, y_test, label=False)
     dfs.append(df)
