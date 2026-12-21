@@ -473,14 +473,14 @@ class SplitNN(BaseEstimator):
         if not self.weight_snapshots_:
             raise ValueError("Empty weight dictionary. Train the model first!")
 
-        iters   = sorted(self.weight_snapshots_.keys())
-        batch   = self.batch_history_.set_index('iter').sort_index()
-        batch   = batch.assign(max_iter=batch.index.max())
-        df_iter = batch.query("iter in @iters").copy().reset_index()
         if out == "megabytes":      out = 1e6
         elif out == "gigabytes":    out = 1e9
         else:                       out = 1     # bytes
-        df_iter.comm_cost = (df_iter.comm_cost / out).cumsum()
+        iters   = sorted(self.weight_snapshots_.keys())
+        batch   = self.batch_history_.set_index('iter').sort_index()
+        batch   = batch.assign(max_iter=batch.index.max(),
+                               comm_cost=batch.comm_cost.cumsum() / out)
+        df_iter = batch.query("iter in @iters").copy().reset_index()
         params  = self.get_params().copy()
         p       = params.pop('n_parties')
         extra   = {'f_act': params.pop('activation'),
