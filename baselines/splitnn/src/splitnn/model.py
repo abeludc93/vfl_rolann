@@ -296,8 +296,8 @@ class SplitNN(BaseEstimator):
                     "batch_size":   batch_n,
                     "loss":         float(loss.item()),
                     "samples_seen": samples_seen,
-                    "step_time":    step_elapsed,
-                    "elapsed_time": time.perf_counter() - fit_start,
+                    "time":    step_elapsed,
+                    "total_time": time.perf_counter() - fit_start,
                     "comm_cost":    int(forward_bytes + backward_bytes),
                 })
                 
@@ -318,7 +318,7 @@ class SplitNN(BaseEstimator):
                 "train_loss":       epoch_loss,
                 "validation_loss":  val_loss,
                 "epoch_time":       epoch_elapsed,
-                "elapsed_time":     time.perf_counter() - fit_start,
+                "total_time":     time.perf_counter() - fit_start,
                 "optimizer_steps":  self.n_iter_,
                 "samples_seen":     samples_seen,
                 "client_w_l2_norm": client_norm,

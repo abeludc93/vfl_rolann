@@ -314,7 +314,7 @@ df_nn = pd.concat(dfs)
 import pandas as pd
 
 df_lm = pd.concat([df_bcd, df_lr]) # linear models
-ruta_fichero = Path.cwd() / f"credit_{SEED}_{COLS}.pkl"
+ruta_fichero = Path.cwd() / f"credit_{SEED}_{1 if COLS else 0}.pkl"
 pd.to_pickle({"lm": df_lm, "fedtree": df_ft, "splitnn": df_nn}, ruta_fichero)
 
 #%% ===================================================================================
