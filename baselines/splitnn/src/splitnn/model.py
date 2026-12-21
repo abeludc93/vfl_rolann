@@ -297,7 +297,7 @@ class SplitNN(BaseEstimator):
                     "loss":         float(loss.item()),
                     "samples_seen": samples_seen,
                     "time":    step_elapsed,
-                    "total_time": time.perf_counter() - fit_start,
+                    "total_time":   time.perf_counter() - fit_start,
                     "comm_cost":    int(forward_bytes + backward_bytes),
                 })
                 
@@ -318,7 +318,7 @@ class SplitNN(BaseEstimator):
                 "train_loss":       epoch_loss,
                 "validation_loss":  val_loss,
                 "epoch_time":       epoch_elapsed,
-                "total_time":     time.perf_counter() - fit_start,
+                "total_time":       time.perf_counter() - fit_start,
                 "optimizer_steps":  self.n_iter_,
                 "samples_seen":     samples_seen,
                 "client_w_l2_norm": client_norm,
@@ -465,7 +465,7 @@ class SplitNN(BaseEstimator):
             return predictions.reshape(-1)
 
 
-    def get_results(self, name=None):
+    def get_results(self, name=None, out='megabytes'):
         # Returns dataframe with the evolution of different score metrics
         check_is_fitted(self)
         if self.snapshot_frequency == 0:
@@ -475,7 +475,12 @@ class SplitNN(BaseEstimator):
 
         iters   = sorted(self.weight_snapshots_.keys())
         batch   = self.batch_history_.set_index('iter').sort_index()
+        batch   = batch.assign(max_iter=batch.index.max())
         df_iter = batch.query("iter in @iters").copy().reset_index()
+        if out == "megabytes":      out = 1e6
+        elif out == "gigabytes":    out = 1e9
+        else:                       out = 1     # bytes
+        df_iter.comm_cost = (df_iter.comm_cost / out).cumsum()
         params  = self.get_params().copy()
         p       = params.pop('n_parties')
         extra   = {'f_act': params.pop('activation'),
