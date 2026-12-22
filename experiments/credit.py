@@ -151,7 +151,7 @@ print(f"AUC test: {100 * auc_test:.2f} %")          # 50    %
 from helpers import run_grid_search, run_grid_search_lr, check_lipschitz, compute_metric
 from sklearn.metrics import roc_auc_score, accuracy_score
 
-#%% (1a) - Split balanceado - BCD ROLANN
+#%% (1a) - BAL - BCD ROLANN
 # BCD params
 bcd_grid  = {
     #'p': [2, 4, 8, 12],                     # split
@@ -182,7 +182,7 @@ for mdl, vfl_mdl in exps:
 df_bcd = pd.concat(dfs)
 
 
-#%% (1b) - Split balanceado - VFL LR
+#%% (1b) - BAL - VFL LR
 #lam_lr  = [.0001, .01, 1, 100]
 #lr_bfgs = [.5, 1]                   # learning rates bfgs: medio paso y paso quasi-Newton entero
 #lr_gd   = [float(np.round(f/check_lipschitz(X_train, max(lam_lr), clf=True), decimals=2))
@@ -218,7 +218,7 @@ for mdl, vfl_mdl in exps_lr:
 df_lr = pd.concat(dfs).assign(time_setup=0)
 
 
-#%% (1c) - Split balanceado - FedTree
+#%% (1c) - BAL - FedTree
 from tqdm import tqdm
 from sklearn.model_selection import ParameterGrid
 from fedtree import FLClassifier
@@ -254,7 +254,7 @@ for params in tqdm(ParameterGrid(ft_grid), desc='FedTree'):
 df_ft = pd.concat(dfs)
 
 
-#%% (1d) - Split balanceado - SplitNN
+#%% (1d) - BAL - SplitNN
 from tqdm import tqdm
 from sklearn.model_selection import ParameterGrid
 from splitnn import SplitNNClassifier

@@ -6,10 +6,6 @@ Experiment with the UCI ML - Default Credit Dataset.
 + Samples:  30000
 + Features: 23
 + Task:     binary classification
-
-TODO:   en el 1er bloque de analisis eliminar variables no usadas tipo diff_* etc.
-        recuperarlas en el 2º bloque de analisis de modelos lineales con plot_sns
-        mejorar y ampliar graficas
 """
 #%% [SYSPATH]
 # 0 - Entorno
@@ -21,6 +17,9 @@ if __file__ is None:    p = Path.cwd().parent
 else:                   p = Path(__file__).parents[1]
 sys.path.insert(0, str(p))
 
+# EXTRA
+ROJO, RESET = "\033[91m", "\033[0m"
+
 #%% [LEEMOS FICHEROS]
 # 1 - Cargamos historiales
 import pandas as pd
@@ -31,7 +30,6 @@ carpeta = Path.cwd().parent / "archive"
 ficheros = [carpeta / f"credit_{s}_{1 if cols else 0}.pkl" for s in seeds]
 print("Ficheros:", *ficheros, sep='\n')
 
-#%%
 # Concatenamos distintos modelos
 df_mdls = []
 for seed, fichero in zip(seeds, ficheros):
@@ -49,40 +47,42 @@ cols_flt = ['total_time', 'time', 'max_iter', 'lr']
 cols_aux = [c for c in historial.columns if c.startswith(("auc_", "diff_"))]
 historial = historial.astype({c: float for c in cols_flt + cols_aux})
 
-historial.info()
-historial.head()
+print(f"Resultados cargados:  `historial` {historial.shape}")
+
 
 #%% [TRAYECTORIAS EXPS]
 # 2 - Identificamos experimentos
 bloque = ["name", "seed"]
 historial["run"] = (                                # col. auxiliar para marcar cada exp
-    historial.groupby(bloque, sort=False)["iter"]
-    .transform(lambda x: x.diff().le(0).cumsum())   # diff entre iters \le 0 => nuevo exp 
+    historial.groupby(bloque, sort=False)["iter"]   # agrupamos por modelo-exp y sel. iters
+    .transform(lambda x: x.diff().le(0).cumsum())   # cuando diff entre iters \le 0 => nuevo exp 
 )
 id_run = bloque + ["run"]
 
 # Guardamos paso inicial (BCD PAR HEUR puede cambiarlo)
-historial["lr_inicial"] = (
-    historial.groupby(id_run)["lr"].transform("first")
-)
+historial["lr_inicial"] = historial.groupby(id_run)["lr"].transform("first")
 
-# Última observación de cada ejecución              # la última iteración
+# Última iteracion de cada ejecución
 finales = (
     historial.groupby(id_run, sort=False)
     .tail(1)
     .copy()
     .reset_index(drop=True)
 )
-finales.groupby(["name", "seed"]).size().rename("Exps")
+
+print(f"Añadimos 2 columnas más (`lr_inicial` y `run`): {historial.shape}")
+print(f"Dataframe `finales` con la última observación de cada experimento, total: {len(finales)} exps")
+print(f"Desglose:\n{finales.groupby(["name", "seed"]).size().rename("Exps")}")
+
 
 #%% [CRITERIO AUC-VAL]
-# 3 - Checkpoint de estabilidad sobre AUC-VAL: 5 iters con fluctuacion de AUC \lt .001
+# 3 - Checkpoint de estabilidad sobre AUC-VAL: 5 iters con fluctuacion de AUC <= .001
 
 tol_auc = .001
 ventana_auc = 5
 paradas_lista = []
 
-for run_id, grupo in historial.groupby(id_run, sort=False): # grupo por 'name'|'seed'|'run'
+for run_id, grupo in historial.groupby(id_run, sort=False): # agrupo por 'name'|'seed'|'run'
     grupo = grupo.sort_values("iter").reset_index(drop=True)
     auc = grupo["auc_val"]
     rango = (auc.rolling(ventana_auc).max() - auc.rolling(ventana_auc).min())
@@ -101,15 +101,19 @@ for run_id, grupo in historial.groupby(id_run, sort=False): # grupo por 'name'|'
 # Dataframe `historial` con la fila de parada (o ultima iter)
 paradas = pd.DataFrame(paradas_lista).reset_index(drop=True) # df "historial" con fila de parada
 
-# Resumen
+# Resumen: id_run es |name|seed|run
 cols_resumen = id_run + ["p", "p_ini", "iter", "auc_val", "auc_test", "total_time", "comm_cost", "stop_reason"]
-display(
-    paradas.groupby(["name", "stop_reason"]).size().unstack(fill_value=0), # resumen por modelo
-    paradas[cols_resumen].sort_values(id_run)
-)
+
+print(f"Aplicamos criterio estabilidad AUC_VAL: tol ({tol_auc}) ventana ({ventana_auc})")
+print("Dataframe `paradas` con columna `stop_reason` y fila correspondiente para cada exp.", end="\n"*2)
+print(f"Muestra de `paradas`:\n{paradas[cols_resumen].sort_values(id_run).head()}", end="\n"*2)
+print("Resumen por modelo: quien se estabilizó antes del fin del entrenamiento?")
+print(paradas.groupby(["name", "stop_reason"]).size().unstack(fill_value=0))
+print(f"{ROJO}(TODO) los inestables, son divergentes o aún están aprendiendo? {RESET}")
+
 
 #%% [COMPARACION AUC-VAL]
-# 6 - Comparativa entrenamiento completo vs. criterio parada
+# 4 - Comparativa entrenamiento completo vs. criterio parada
 
 cols_final = id_run + ["iter", "auc_val", "auc_test", "total_time", "comm_cost"]
 
@@ -121,11 +125,11 @@ comparacion = paradas[cols_resumen].merge(
     validate="one_to_one"
 )
 
-# Muestra
-comparacion.head()
+print(f"Juntamos checkpoints (`paradas`, *_stop) con el entrenamiento completo (`finales`, *_final)")
+print(f"Dataframe `comparacion`: una fila por exp ({len(comparacion)})\n{comparacion.iloc[0,:]}", end="\n"*2)
 
 #%% [AHORROS AUC-VAL]
-# 7 - Ahorros tiempo y costes de comunicación
+# 5 - Ahorros tiempo y costes de comunicación
 
 comparacion["ahorro_time"]   = comparacion["total_time_final"] - comparacion["total_time_stop"]
 comparacion["ahorro_comm"]   = comparacion["comm_cost_final"]  - comparacion["comm_cost_stop"]
@@ -136,88 +140,73 @@ comparacion["ahorro_time_pct"] = (100 * comparacion["ahorro_time"]
                                       / comparacion["total_time_final"].replace(0, pd.NA))
 comparacion["ahorro_comm_pct"] = (100 * comparacion["ahorro_comm"]
                                       / comparacion["comm_cost_final"].replace(0, pd.NA))
-# Muestra
-comparacion.head()
+
+print(f"Añadimos 6 columnas a `comparacion` con diferencias entre puntos (_stop|_final)")
+print(f"Dataframe `comparacion`: {comparacion.shape} | COLS NUEVAS: ahorro_* , delta_*")
+print(comparacion.iloc[0,:], end="\n"*2)
+
 
 #%% [RESUMEN CRITERIO]
-# 8 - Resumen por modelo según criterio AUC_VAL
+# 6 - Resumen por modelo según criterio AUC_VAL
 
 metricas = {
-    "ejecuciones": ("run", "count"),
-    "time_stop": ("total_time_stop", "mean"),
-    "time_final": ("total_time_final", "mean"),
-    "ahorro_time_pct": ("ahorro_time_pct", "mean"),
-    "comm_stop": ("comm_cost_stop", "mean"),
-    "comm_final": ("comm_cost_final", "mean"),
-    "ahorro_comm_pct": ("ahorro_comm_pct", "mean"),
-    "auc_val_stop": ("auc_val_stop", "mean"),
-    "auc_val_final": ("auc_val_final", "mean"),
-    "auc_test_stop": ("auc_test_stop", "mean"),
-    "auc_test_final": ("auc_test_final", "mean"),
+    "ejecuciones":      ("run",             "count"),
+    "time_stop":        ("total_time_stop", "mean"),
+    "time_final":       ("total_time_final","mean"),
+    "ahorro_time_pct":  ("ahorro_time_pct", "mean"),
+    "comm_stop":        ("comm_cost_stop",  "mean"),
+    "comm_final":       ("comm_cost_final", "mean"),
+    "ahorro_comm_pct":  ("ahorro_comm_pct", "mean"),
+    "auc_val_stop":     ("auc_val_stop",    "mean"),
+    "auc_val_final":    ("auc_val_final",   "mean"),
+    "auc_test_stop":    ("auc_test_stop",   "mean"),
+    "auc_test_final":   ("auc_test_final",  "mean"),
 }
 
 # Resumen global por modelo (promedio distintas ejecuciones semilla/hiperparams)
-resumen_ahorro = (
-    comparacion.groupby("name")
-    .agg(**metricas)
-    .reset_index()
-)
+resumen_ahorro = comparacion.groupby("name").agg(**metricas)
 
 # Resumen por escenario vertical y modelo (promedio distintas ejecuciones semilla/hiperparams)
-resumen_ahorro_p = (
-    comparacion.groupby(["name", "p"])
-    .agg(**metricas)
-    .reset_index()
-)
+resumen_ahorro_p = comparacion.groupby(["name", "p"]).agg(**metricas)
 
-display(resumen_ahorro.round(4), resumen_ahorro_p.round(4))
+print("Resumen de diferencias entre criterio de parada y punto final")
+print("Por modelo global:")
+display(resumen_ahorro.round(4))
+print("Por modelo y escenario vertical:")
+display(resumen_ahorro_p.round(4))
+
 
 #%% [MEJOR CONFIG POR MODELO]
-# 9 - Mejor configuracion por modelo y escenario vertical
+# 7 - Mejor configuracion por modelo y escenario vertical
 
-idx_best = paradas.groupby(["seed", "name", "p"])["auc_val"].idxmax()
-mejores = paradas.loc[idx_best].copy()
-mejores = mejores.sort_values(["name", "p", "seed"])
-display(mejores)
+idx_best     = paradas.groupby(["name", "seed", "p"])["auc_val"].idxmax()
+mejores_p    = paradas.loc[idx_best].copy()
+mejores_p    = mejores_p.sort_values(["name", "p", "seed"])
+cols_mejores = id_run + ["p", "p_ini", "iter", "auc_val", "auc_test", "total_time", "comm_cost"]
+cols_resumen = ["iter", "auc_val", "auc_test", "total_time", "comm_cost"]
+mejores_resumen = mejores_p.groupby(["name", "p"])[cols_resumen].agg(["mean", "std"])
 
-mejores_final = mejores[
-id_run + ["p", "iter", "auc_val"]
-].merge(
-    finales[id_run + [
-        "auc_val", "auc_test", "total_time", "comm_cost"
-    ]],
-    on=id_run,
-    suffixes=("_stop", "_final"),
-    validate="one_to_one"
-)
-display(mejores_final)
 
-cols_mean = [
-    "auc_val_stop", "auc_val_final", "auc_test",
-    "total_time", "comm_cost"
-]
-mejores_resumen = (
-    mejores_final.groupby(["name", "p"])[cols_mean]
-    .agg(["mean", "std"])
-)
+print(f"Mejor configuración por modelo y escenario vertical a partir de `paradas`", end="\n"*2)
+print(f"Dataframe `mejores_p` → nº modelos x nº escenarios x nº ejec: {len(mejores_p)}")
+print(f"{mejores_p[cols_mejores].iloc[0,:].rename('Muestra')}", end="\n"*2)
+print(f"Dataframe `mejores_resumen` → por modelo y escenario")
 display(mejores_resumen.round(4))
-
-#%% TODO Graficas
 
 
 #%% [REFERENCIA BCD-ROLANN]
-# Criterio de parada marcado por el de BCDROLANN: ¿donde están los demás?
+# 8 - Criterio de parada marcado por el de BCDROLANN: ¿donde están los demás?
 
-# TODO mejores_final meter p_ini
-bcd_ref = mejores_final.query("name == 'BCD-ROLANN'")[
-    ["seed", "p",  "total_time", "comm_cost", "iter", "auc_val_stop"]
-].rename(columns={
-    "total_time": "time_budget",
-    "comm_cost": "comm_budget",
-    "iter": "iter_budget",
-    "auc_val_stop": "auc_bcd"
-})
-bcd_ref
+cols_ref = ["seed", "p", "p_ini", "total_time", "comm_cost", "iter", "auc_val"]
+bcd_ref  = (mejores_p.query("name == 'BCD-ROLANN'")[cols_ref]
+            .rename(columns={"iter":        "iter_budget",
+                             "total_time":  "time_budget",
+                             "comm_cost":   "comm_budget",
+                             "auc_val":     "auc_bcd"}))
+
+print(f"Referencia de parada según BCD-ROLANN: ¿donde están los demás?")
+print(f"Dataframe `bcd_ref` → nº exps x nº escenarios: {len(bcd_ref)}")
+print(bcd_ref.iloc[0,:].rename("Muestra BCD_REF"), end="\n"*2)
 
 #%% [RESTO DE MODELOS]
 # Comparación con presupuesto BCD
